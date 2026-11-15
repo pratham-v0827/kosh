@@ -3,15 +3,13 @@ import { DEFAULT_SETTINGS } from '@kosh/contracts';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminDb } from '@/lib/firebase/admin';
 
-/** Version of the terms/privacy notice the user accepts by signing in (DPDP consent record). */
-export const TERMS_VERSION = '2026-11-09';
-
 const istDay = (d = new Date()) =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(d); // YYYY-MM-DD
 
 /**
  * Called once per sign-in. Creates the user's private doc and admin-visible metadata on first
- * sign-in, and records activity counters. userMeta holds NO personal data (docs/PLAN.md §9.1).
+ * sign-in, and records activity counters. Consent is NOT implied by signing in: it is recorded
+ * explicitly at sign-up or onboarding (users/{uid}/consents, M3.5). userMeta holds NO personal data (docs/PLAN.md §9.1).
  */
 export async function recordSignIn(uid: string): Promise<{ created: boolean }> {
   const db = adminDb();
@@ -28,7 +26,6 @@ export async function recordSignIn(uid: string): Promise<{ created: boolean }> {
     if (created) {
       tx.set(userRef, {
         settings: DEFAULT_SETTINGS,
-        consents: { terms: TERMS_VERSION, privacy: TERMS_VERSION, at: now },
         createdAt: now,
         updatedAt: now,
       });

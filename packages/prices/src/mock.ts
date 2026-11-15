@@ -1,6 +1,7 @@
 /**
  * MOCK market data for end-to-end tests and recorded walkthroughs: a stand-in `fetch` that answers
- * every provider Kosh calls (Yahoo chart and search, AMFI, mfapi, Frankfurter, CoinDCX) with
+ * every provider Kosh calls (Yahoo chart and search, AMFI, mfapi, Frankfurter, CoinDCX, and the
+ * breached-password range API) with
  * INVENTED, deterministic data, so a run never touches a third-party service and shows the same
  * values every day. Never used unless KOSH_MOCK_PRICES=true on an emulator setup (see the web
  * app's emulator guard); every quote it produces still goes through the real parsers.
@@ -77,6 +78,31 @@ export const MOCK_CRYPTO: Record<string, { last: number; change24h: number }> = 
 };
 
 export const MOCK_USD_INR = 88.25;
+
+/** Passwords the mock breached-password service reports as breached (for tests). */
+export const MOCK_BREACHED_PASSWORDS = ['correct horse battery staple'];
+
+async function sha1Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)]
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+    .toUpperCase();
+}
+
+/** Have I Been Pwned's range API: suffixes in the range, plus padding rows (count 0). */
+async function pwnedRange(prefix: string): Promise<Response> {
+  const rows: string[] = [];
+  for (const p of MOCK_BREACHED_PASSWORDS) {
+    const h = await sha1Hex(p);
+    if (h.startsWith(prefix.toUpperCase())) rows.push(`${h.slice(5)}:12345`);
+  }
+  rows.push('0000000000000000000000000000000000A:0', '0000000000000000000000000000000000B:0');
+  return new Response(rows.join('\r\n'), {
+    status: 200,
+    headers: { 'Content-Type': 'text/plain' },
+  });
+}
 
 const DAY = 86_400_000;
 
@@ -265,6 +291,11 @@ export function createMockFetch(clock: () => Date = () => new Date()): typeof fe
         break;
       case 'api.frankfurter.dev':
         return frankfurter(url.pathname, now);
+      case 'api.pwnedpasswords.com': {
+        const m = /^\/range\/([0-9A-Fa-f]{5})$/.exec(url.pathname);
+        if (m) return pwnedRange(m[1]!);
+        break;
+      }
       case 'api.coindcx.com':
         if (url.pathname === '/exchange/ticker') return coindcx(now);
         break;

@@ -90,3 +90,15 @@ describe('mock market data, read by the real providers', () => {
     expect((await ctx.fetch('https://example.com/')).status).toBe(404);
   });
 });
+
+describe('mock breached-password range API', () => {
+  it('reports the listed test password in its range, with padding rows', async () => {
+    const { createHash } = await import('node:crypto');
+    const h = createHash('sha1').update('correct horse battery staple').digest('hex').toUpperCase();
+    const body = await (
+      await ctx.fetch(`https://api.pwnedpasswords.com/range/${h.slice(0, 5)}`)
+    ).text();
+    expect(body).toContain(`${h.slice(5)}:12345`);
+    expect(body).toContain(':0');
+  });
+});
