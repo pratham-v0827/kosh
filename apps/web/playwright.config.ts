@@ -73,15 +73,22 @@ export function e2eConfig(live: boolean) {
             use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 } },
           },
           {
+            // M3.5 sign-up, sign-in, Google (emulator) and account settings.
+            name: 'accounts',
+            testMatch: /accounts\.spec\.ts/,
+            dependencies: ['walkthrough'],
+            use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 } },
+          },
+          {
             name: 'pages',
             testMatch: /pages\.spec\.ts/,
-            dependencies: ['walkthrough'],
+            dependencies: ['accounts'],
             use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 } },
           },
           {
             name: 'pages-mobile',
             testMatch: /pages\.spec\.ts/,
-            dependencies: ['walkthrough'],
+            dependencies: ['accounts'],
             use: { ...devices['Pixel 7'], viewport: { width: 360, height: 780 } },
           },
         ],

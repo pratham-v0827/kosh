@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import type { Page } from '@playwright/test';
+import { E2E_USER } from './support/emulator';
 import { expect, expectAccessible, keepVideo, signIn, test } from './support/fixtures';
 
 /**
@@ -24,7 +25,7 @@ test('walkthrough: sign in, import three files, explore the portfolio', async ({
   await test.step('sign in with an email link', async () => {
     await page.goto('/sign-in');
     await expectAccessible(page, 'sign-in');
-    await signIn(page);
+    await signIn(page, '/dashboard', E2E_USER.username); // the username path (D3)
     await expect(
       page.getByRole('heading', { name: 'Dashboard', exact: true, level: 1 }),
     ).toBeVisible();

@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { test as base, expect, type Page } from '@playwright/test';
-import { E2E_USER, latestSignInLink, signInLinkCount } from './emulator';
+import { E2E_USER } from './emulator';
 
 /** Recordings land here; the folder is git-ignored (repo root /artifacts/). */
 export const VIDEO_DIR = resolve(__dirname, '../../../../artifacts/videos/m3');
@@ -54,16 +54,42 @@ export const test = base.extend<{ problems: Problem[] }>({
 
 export { expect };
 
-/** Sign in as pratham_test through the real email-link flow (the link is read from the emulator). */
-export async function signIn(page: Page, next = '/dashboard') {
-  const before = await signInLinkCount(E2E_USER.email);
+/**
+ * A test that provokes an error on purpose (a wrong password → 401) declares exactly that
+ * response here; it is removed from the problems list, and anything else still fails the test.
+ * Returns how many matched, so the test can assert the error really happened.
+ */
+export function allowExpected(problems: Problem[], match: RegExp): number {
+  let n = 0;
+  for (let i = problems.length - 1; i >= 0; i--) {
+    if (match.test(problems[i]!.text)) {
+      problems.splice(i, 1);
+      n++;
+    }
+  }
+  return n;
+}
+
+/** The E2E user's password for this run (set by global setup; never printed). */
+export function e2ePassword(): string {
+  const p = process.env.E2E_RUNTIME_PASSWORD;
+  if (!p) throw new Error('E2E password missing: global setup did not run');
+  return p;
+}
+
+/**
+ * Sign in as pratham_test through the real identifier-first page: identifier, Continue, password.
+ * Email by default; the walkthrough uses the username (rate limited, 10 per 15 minutes).
+ * The password goes only into a type=password field, so recordings show dots.
+ */
+export async function signIn(page: Page, next = '/dashboard', identifier: string = E2E_USER.email) {
   await page.goto(`/sign-in?next=${encodeURIComponent(next)}`);
-  await page.getByLabel('Email').fill(E2E_USER.email);
-  await page.getByRole('button', { name: 'Email me a sign-in link' }).click();
-  await expect(page.getByRole('status')).toContainText(E2E_USER.email);
-  await expect.poll(() => signInLinkCount(E2E_USER.email)).toBeGreaterThan(before);
-  const link = await latestSignInLink(E2E_USER.email);
-  await page.goto(link!);
+  await page.getByLabel('Username or email').fill(identifier);
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  const password = page.getByLabel('Password', { exact: true });
+  await expect(password).toHaveAttribute('type', 'password');
+  await password.fill(e2ePassword());
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.waitForURL((u) => u.pathname === next, { timeout: 30_000 });
 }
 
