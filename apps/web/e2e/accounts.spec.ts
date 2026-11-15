@@ -58,8 +58,13 @@ test('email sign-up: details, avatar, consent, verify, then a remembered welcome
   });
 
   await test.step('sign out; this device greets her by name', async () => {
-    await page.getByRole('button', { name: 'Account menu' }).click();
-    await page.getByRole('menuitem', { name: 'Sign out' }).click();
+    // The menu may close if the page re-renders while settling: reopen until Sign out is there.
+    await expect(async () => {
+      if ((await page.getByRole('menu').count()) === 0) {
+        await page.getByRole('button', { name: 'Account menu' }).click();
+      }
+      await page.getByRole('menuitem', { name: 'Sign out' }).click({ timeout: 2000 });
+    }).toPass({ timeout: 20_000 });
     await page.waitForURL(/\/sign-in/);
     await page.getByRole('button', { name: new RegExp(`^Asha Verma ${run}`) }).click();
     await expect(
@@ -140,9 +145,20 @@ test('Google sign-up (emulator): name from Google, generated username, consent, 
   expect((await menu.innerText()).trim()).toBe('');
   await expectAccessible(page, 'dashboard with an initials avatar');
 
-  await page.getByRole('button', { name: 'Account menu' }).click();
-  // Inside the open menu: Next keeps earlier pages mounted (hidden), sign-in's account list too.
-  await expect(page.getByRole('menu').getByText(/^@vikram\.joshi/)).toBeVisible();
+  // Right after onboarding the dashboard can still re-render, which closes an open menu: wait for
+  // it to settle, and open the menu again if it closed. Look inside the open menu only (Next keeps
+  // earlier pages mounted but hidden, including sign-in's list of accounts).
+  await expect(
+    page.getByRole('heading', { name: 'Dashboard', exact: true, level: 1 }),
+  ).toBeVisible();
+  await expect(async () => {
+    if ((await page.getByRole('menu').count()) === 0) {
+      await page.getByRole('button', { name: 'Account menu' }).click();
+    }
+    await expect(page.getByRole('menu').getByText(/^@vikram\.joshi/)).toBeVisible({
+      timeout: 2000,
+    });
+  }).toPass({ timeout: 20_000 });
   // Choosing Google sign-in is exactly when Google's helper may load (BUG-025 is about the rest).
   expect(allowExpected(problems, /^Google sign-in helper loaded: /)).toBeGreaterThan(0);
   await keepVideo(page, 'm3.5-google-sign-up');
