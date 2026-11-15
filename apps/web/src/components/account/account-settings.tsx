@@ -122,7 +122,7 @@ function ProfileForm({ profile, photoUrl }: { profile: Profile; photoUrl: string
               onChange={(e) => setDisplayName(e.target.value)}
             />
           </div>
-          <UsernameField value={username} onChange={setUsername} />
+          <UsernameField value={username} onChange={setUsername} current={profile.username} />
           {username !== profile.username && (
             <p className="text-xs text-muted-foreground">
               Your old username is kept free for you for 30 days, so nobody can take it straight
@@ -148,6 +148,8 @@ interface ConsentRow {
   at: Timestamp | null;
 }
 
+const CONSENT_ORDER = ['terms', 'privacy', 'adult', 'emails'];
+
 const CONSENT_LABEL: Record<string, string> = {
   terms: 'Terms',
   privacy: 'Privacy notice',
@@ -170,7 +172,16 @@ export function SecuritySettings() {
     return onSnapshot(
       query(collection(clientDb(), `users/${user.uid}/consents`), orderBy('at', 'desc')),
       (s) =>
-        setConsents(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ConsentRow, 'id'>) }))),
+        setConsents(
+          s.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<ConsentRow, 'id'>) }))
+            // Records of one sign-up share a timestamp: a fixed order within it, not a random one.
+            .sort(
+              (a, b) =>
+                (b.at?.toMillis() ?? 0) - (a.at?.toMillis() ?? 0) ||
+                CONSENT_ORDER.indexOf(a.type) - CONSENT_ORDER.indexOf(b.type),
+            ),
+        ),
       () => setConsents([]),
     );
   }, [user]);

@@ -125,19 +125,23 @@ export function UsernameField({
   onChange,
   onState,
   error,
+  current,
 }: {
   value: string;
   onChange: (v: string) => void;
   onState?: (s: UsernameState) => void;
   error?: string | null;
+  /** The account's own username (Settings): never reported as taken (BUG-028). */
+  current?: string;
 }) {
   const id = useId();
   const [state, setState] = useState<UsernameState>({ status: 'idle' });
   const name = normaliseUsername(value);
   const local = name ? usernameProblem(name) : null;
+  const isCurrent = Boolean(current) && name === current;
 
   useEffect(() => {
-    if (!name || local) return;
+    if (!name || local || isCurrent) return;
     let live = true;
     const t = window.setTimeout(() => {
       setState({ status: 'checking' });
@@ -165,11 +169,11 @@ export function UsernameField({
     };
     // onState is a setter from the parent
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [name, local]);
+  }, [name, local, isCurrent]);
 
   const shown: UsernameState = local
     ? { status: 'unavailable', reason: USERNAME_MESSAGES[local], suggestions: [] }
-    : !name
+    : !name || isCurrent
       ? { status: 'idle' }
       : state.status === 'available' && state.username !== name
         ? { status: 'checking' }

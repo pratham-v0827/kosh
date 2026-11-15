@@ -242,8 +242,9 @@ export function AvatarPicker({
             title={o.label}
             onClick={() => onChange(o.id)}
             className={cn(
-              'flex items-center justify-center rounded-full p-0.5 ring-offset-2 ring-offset-background transition-transform motion-safe:hover:scale-105',
-              value === o.id ? 'ring-2 ring-primary motion-safe:scale-105' : 'ring-0',
+              'mx-auto flex w-fit items-center justify-center rounded-full p-0.5 transition-transform motion-safe:hover:scale-105',
+              value === o.id &&
+                'ring-2 ring-primary ring-offset-2 ring-offset-background motion-safe:scale-105',
             )}
           >
             <Avatar avatar={o.id} name={name} photoUrl={photoUrl} size={48} />
