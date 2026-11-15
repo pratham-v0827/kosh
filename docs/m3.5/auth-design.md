@@ -20,6 +20,19 @@ has a test or manual check planned before we rely on it.
 
 ## 1. Environments
 
+> **Decision (2026-11-16): production only.** The owner chose not to run a separate staging
+> project. The production project `kosh-prod-ae53` (Firestore in `asia-south1`, Mumbai) holds the
+> persona accounts, flagged as test accounts on the server and kept for the whole of M3.5. Unit and
+> rules tests stay on the emulator. Consequences:
+>
+> - Mock prices stay emulator-only, since they would pollute production's shared price cache.
+>   Persona runs on the deployment use live prices, and do not compare screenshots.
+> - Every test against the deployment touches only persona accounts.
+> - The ethical-hacker checks there are kept small, so they do not trip Firebase's own throttling.
+>
+> An empty project `kosh-staging-40ea` was created before this decision; it is unused.
+> The table below is the original plan.
+
 | Environment       | Firebase project                               | Vercel                    | Who uses it                                                                                          |
 | ----------------- | ---------------------------------------------- | ------------------------- | ---------------------------------------------------------------------------------------------------- |
 | Local             | `demo-kosh` (emulator)                         | `pnpm dev`                | Unit tests, rules tests, Google-flow automation                                                      |
