@@ -141,6 +141,30 @@ test('Google sign-up (emulator): name from Google, generated username, consent, 
   await keepVideo(page, 'm3.5-google-sign-up');
 });
 
+test('a slow session call after sign-in does not bounce back to sign-in (BUG-029)', async ({
+  page,
+}) => {
+  // Make the post-sign-in session call slow, as on a busy server or a phone network.
+  await page.route('**/api/v1/session', async (route) => {
+    await new Promise((r) => setTimeout(r, 3000));
+    await route.continue();
+  });
+  await signIn(page);
+  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true, level: 1 })).toBeVisible(
+    {
+      timeout: 20_000,
+    },
+  );
+  await expect(page).toHaveURL(/\/dashboard$/);
+  // SEC-016: the password is not left in the page after submitting.
+  // (Next keeps the sign-in page mounted but hidden, so its field may exist: it must be empty.)
+  const values = await page
+    .locator('input[type="password"]')
+    .evaluateAll((inputs) => inputs.map((i) => (i as HTMLInputElement).value));
+  expect(values.every((v) => v === '')).toBe(true);
+  await keepVideo(page, 'm3.5-slow-session');
+});
+
 test('settings: change the avatar; the header follows', async ({ page }) => {
   await signIn(page, '/settings');
   await expectAccessible(page, 'settings');

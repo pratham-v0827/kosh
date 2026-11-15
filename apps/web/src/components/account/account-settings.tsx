@@ -194,12 +194,17 @@ export function SecuritySettings() {
     e.preventDefault();
     setError(null);
     setBusy('password');
+    // SEC-016: the secrets do not stay in the page once submitted.
+    const oldSecret = current;
+    const newSecret = next;
+    setCurrent('');
+    setNext('');
     try {
       // A fresh sign-in first: the server only accepts this within 5 minutes of one.
       if (hasPassword) {
         await reauthenticateWithCredential(
           user!,
-          EmailAuthProvider.credential(user!.email ?? '', current),
+          EmailAuthProvider.credential(user!.email ?? '', oldSecret),
         );
       } else {
         await reauthenticateWithPopup(
@@ -210,11 +215,9 @@ export function SecuritySettings() {
       }
       const { token } = await api<{ token: string }>('/api/v1/auth/password', {
         method: 'PUT',
-        body: { password: next },
+        body: { password: newSecret },
       });
       await signInWithCustomToken(clientAuth(), token); // this device stays signed in
-      setCurrent('');
-      setNext('');
       toast.success(
         hasPassword
           ? 'Password changed. Other devices were signed out.'

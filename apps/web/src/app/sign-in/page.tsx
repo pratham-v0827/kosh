@@ -123,20 +123,25 @@ function SignInForm() {
     e.preventDefault();
     setError(null);
     setBusy('password');
+    // SEC-016: the secret does not stay in the page once submitted (it is re-typed on failure).
+    const secret = password;
+    setPassword('');
     try {
       await setRememberMe(remember);
       const id = identifier.trim();
       if (id.includes('@')) {
-        await signInWithEmailAndPassword(clientAuth(), id, password);
+        await signInWithEmailAndPassword(clientAuth(), id, secret);
       } else {
         const { token } = await api<{ token: string }>('/api/v1/auth/sign-in', {
           method: 'POST',
-          body: { username: id, password },
+          body: { username: id, password: secret },
           auth: false,
         });
         await signInWithCustomToken(clientAuth(), token);
       }
       if (remember) await rememberSignedInAccount();
+      // BUG-029: not "busy" any more, so this page forwards again if the app ever sends us back.
+      setBusy(null);
       router.replace(next);
     } catch (err) {
       const code = (err as { code?: string }).code;

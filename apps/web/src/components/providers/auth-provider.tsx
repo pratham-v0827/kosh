@@ -81,6 +81,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     return onAuthStateChanged(auth, async (u) => {
       if (u) {
+        // BUG-029: until this sign-in is checked with the server, the app is "loading". Otherwise
+        // the gate saw no user for a moment after sign-in and sent the user back to /sign-in.
+        setLoading(true);
         try {
           // A cached sign-in can outlive its account (deleted, disabled, blocked or signed out
           // everywhere). Force one token refresh per page load so such sessions end here.
