@@ -28,7 +28,7 @@ test('email sign-up: details, avatar, consent, verify, then a remembered welcome
     await expectAccessible(page, 'sign-up');
     await page.getByLabel('Your name').fill(`Asha Verma ${run}`);
     await page.getByLabel('Email').fill(email);
-    await expect(page.getByText('✓ Available')).toBeVisible();
+    await expect(page.getByText('✓ Available').filter({ visible: true })).toBeVisible();
     await page.getByLabel('Password', { exact: true }).fill(password);
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
   });
@@ -125,7 +125,7 @@ test('Google sign-up (emulator): name from Google, generated username, consent, 
   await page.waitForURL(/\/onboarding/);
   await expect(page.getByRole('heading', { name: 'Welcome, Vikram!' })).toBeVisible();
   await expect(page.getByLabel('Your name')).toHaveValue(`Vikram Joshi ${run}`);
-  await expect(page.getByText('✓ Available')).toBeVisible();
+  await expect(page.getByText('✓ Available').filter({ visible: true })).toBeVisible();
   await expectAccessible(page, 'onboarding');
   await page.getByLabel(/I agree to the Terms/).check();
   await page.getByLabel(/I have read the Privacy notice/).check();
@@ -134,7 +134,8 @@ test('Google sign-up (emulator): name from Google, generated username, consent, 
   await page.waitForURL('**/dashboard');
 
   await page.getByRole('button', { name: 'Account menu' }).click();
-  await expect(page.getByText(/^@vikram\.joshi/)).toBeVisible();
+  // Inside the open menu: Next keeps earlier pages mounted (hidden), sign-in's account list too.
+  await expect(page.getByRole('menu').getByText(/^@vikram\.joshi/)).toBeVisible();
   // Choosing Google sign-in is exactly when Google's helper may load (BUG-025 is about the rest).
   expect(allowExpected(problems, /^Google sign-in helper loaded: /)).toBeGreaterThan(0);
   await keepVideo(page, 'm3.5-google-sign-up');

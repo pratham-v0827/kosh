@@ -19,7 +19,12 @@ test('live prices: a Groww statement is matched and priced by the real sources',
   const confirm = page.getByRole('button', { name: /^Import Groww holdings$/ });
   await expect(confirm).toBeEnabled({ timeout: 60_000 });
   await confirm.click();
-  await expect(page.getByText(/Groww: \d+ holdings? added/).first()).toBeVisible({
+  await expect(
+    page
+      .getByText(/Groww: \d+ holdings? added/)
+      .filter({ visible: true })
+      .first(),
+  ).toBeVisible({
     timeout: 60_000,
   });
 

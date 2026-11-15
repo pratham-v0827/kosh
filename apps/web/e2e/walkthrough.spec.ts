@@ -17,7 +17,9 @@ async function importFile(page: Page, file: string, confirm: RegExp, done: RegEx
   const button = page.getByRole('button', { name: confirm });
   await expect(button).toBeEnabled({ timeout: 30_000 });
   await button.click();
-  await expect(page.getByText(done).first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(done).filter({ visible: true }).first()).toBeVisible({
+    timeout: 30_000,
+  });
   await expect(button).toBeHidden();
 }
 
@@ -61,7 +63,7 @@ test('walkthrough: sign in, import three files, explore the portfolio', async ({
         'Imported',
       );
     }
-    await expect(page.getByText('Last imported').first()).toBeVisible();
+    await expect(page.getByText('Last imported').filter({ visible: true }).first()).toBeVisible();
     await expectAccessible(page, 'import');
   });
 
@@ -73,7 +75,7 @@ test('walkthrough: sign in, import three files, explore the portfolio', async ({
     await page.getByRole('radio', { name: 'Market cap' }).click();
     await expect(page.getByText('Large cap', { exact: true })).toBeVisible();
     await page.getByRole('radio', { name: 'Broker' }).click();
-    await expect(page.getByText('Groww').first()).toBeVisible();
+    await expect(page.getByText('Groww').filter({ visible: true }).first()).toBeVisible();
     await expectAccessible(page, 'dashboard');
   });
 
@@ -94,10 +96,15 @@ test('walkthrough: sign in, import three files, explore the portfolio', async ({
 
   await test.step('privacy mode hides every amount; the dollar view converts', async () => {
     await page.keyboard.press('Shift+H');
-    await expect(page.getByText('₹••••').first()).toBeVisible();
+    await expect(page.getByText('₹••••').filter({ visible: true }).first()).toBeVisible();
     await page.keyboard.press('Shift+H');
     await page.getByRole('button', { name: 'Show amounts in US dollars' }).click();
-    await expect(page.getByText(/\$[\d,]+\.\d\d/).first()).toBeVisible();
+    await expect(
+      page
+        .getByText(/\$[\d,]+\.\d\d/)
+        .filter({ visible: true })
+        .first(),
+    ).toBeVisible();
     await page.getByRole('button', { name: 'Show amounts in US dollars' }).click();
   });
 
