@@ -2,6 +2,7 @@ import 'server-only';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import { adminAuth, adminDb } from '@/lib/firebase/admin';
 import { HttpError } from './http';
+import { sessionEnded } from './session-cutoff';
 
 export interface AuthedAccount {
   uid: string;
@@ -46,8 +47,7 @@ async function verify(req: Request): Promise<DecodedIdToken> {
 export async function requireAccount(req: Request): Promise<AuthedAccount> {
   const t = await verify(req);
   const user = await adminDb().doc(`users/${t.uid}`).get();
-  const validAfter = user.get('sessionsValidAfter') as number | undefined;
-  if (typeof validAfter === 'number' && t.auth_time < validAfter) {
+  if (sessionEnded(t.auth_time, user.get('sessionsValidAfter'))) {
     throw new HttpError(401, 'SESSION_ENDED', 'You were signed out. Please sign in again');
   }
   return {
