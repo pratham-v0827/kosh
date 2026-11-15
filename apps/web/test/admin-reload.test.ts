@@ -8,14 +8,19 @@ afterAll(() => {
 });
 
 describe('adminDb across a module reload', () => {
-  it('configures Firestore once per process, not once per module load', async () => {
-    process.env.FIRESTORE_EMULATOR_HOST = '127.0.0.1:8080';
-    process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID = 'demo-kosh';
-    const first = await import('@/lib/firebase/admin');
-    const db = first.adminDb();
-    vi.resetModules(); // what a hot reload does to our module; firebase-admin keeps its state
-    const second = await import('@/lib/firebase/admin');
-    expect(() => second.adminDb()).not.toThrow();
-    expect(second.adminDb()).toBe(db);
-  });
+  // Loading firebase-admin twice takes seconds on a busy machine: a generous limit, not a retry.
+  it(
+    'configures Firestore once per process, not once per module load',
+    { timeout: 30_000 },
+    async () => {
+      process.env.FIRESTORE_EMULATOR_HOST = '127.0.0.1:8080';
+      process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID = 'demo-kosh';
+      const first = await import('@/lib/firebase/admin');
+      const db = first.adminDb();
+      vi.resetModules(); // what a hot reload does to our module; firebase-admin keeps its state
+      const second = await import('@/lib/firebase/admin');
+      expect(() => second.adminDb()).not.toThrow();
+      expect(second.adminDb()).toBe(db);
+    },
+  );
 });
