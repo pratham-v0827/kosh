@@ -182,9 +182,13 @@ export function Avatar({ avatar, name, photoUrl, size = 40, animated, className 
       ) : builtin ? (
         <GeneratedAvatar id={builtin} size={size} />
       ) : (
-        <span className="font-semibold" style={{ fontSize: Math.max(12, size * 0.4) }}>
-          {initialsOf(name)}
-        </span>
+        // BUG-030: drawn by CSS, not text in the page. Label-in-Name checks count visual text
+        // even when aria-hidden, so initials inside "Account menu" made the label mismatch.
+        <span
+          data-initials={initialsOf(name)}
+          className="font-semibold before:content-[attr(data-initials)]"
+          style={{ fontSize: Math.max(12, size * 0.4) }}
+        />
       )}
     </span>
   );

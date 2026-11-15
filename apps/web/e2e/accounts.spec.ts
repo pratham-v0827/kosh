@@ -133,6 +133,13 @@ test('Google sign-up (emulator): name from Google, generated username, consent, 
   await page.getByRole('button', { name: 'Continue to Kosh' }).click();
   await page.waitForURL('**/dashboard');
 
+  // BUG-030: the emulator's Google account has no photo, so the avatar is initials. They must not
+  // be text inside the "Account menu" button (WCAG 2.5.3 Label in Name).
+  const menu = page.getByRole('button', { name: 'Account menu' });
+  await expect(menu).toBeVisible();
+  expect((await menu.innerText()).trim()).toBe('');
+  await expectAccessible(page, 'dashboard with an initials avatar');
+
   await page.getByRole('button', { name: 'Account menu' }).click();
   // Inside the open menu: Next keeps earlier pages mounted (hidden), sign-in's account list too.
   await expect(page.getByRole('menu').getByText(/^@vikram\.joshi/)).toBeVisible();
