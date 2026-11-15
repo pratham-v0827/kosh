@@ -36,7 +36,7 @@ test('email sign-up: details, avatar, consent, verify, then a remembered welcome
   await test.step('avatar, then consent', async () => {
     await expect(page.getByRole('heading', { name: 'Pick your avatar' })).toBeVisible();
     await expectAccessible(page, 'sign-up avatar');
-    await page.getByRole('radio', { name: 'Woman with glasses' }).click();
+    await page.getByRole('radio', { name: 'Woman with blonde hair', exact: true }).click();
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
     const create = page.getByRole('button', { name: 'Create account' });
     await expect(create).toBeDisabled(); // nothing is pre-ticked

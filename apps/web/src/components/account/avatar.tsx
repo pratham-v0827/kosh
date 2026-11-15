@@ -5,12 +5,12 @@ import { useId, useState } from 'react';
 import { cn } from '@/lib/utils';
 
 /**
- * Built-in avatars (docs/m3.5/auth-design.md §7). The licensed 3D image set lands in
- * public/avatars/<id>.webp once its download is approved; until then (and as a fallback if an
- * image fails), each avatar is an ORIGINAL generated portrait, so there is no licence question.
- * Motion is CSS only and switched off under prefers-reduced-motion.
+ * Built-in avatars (docs/m3.5/auth-design.md §7): Microsoft Fluent Emoji 3D faces (MIT), in
+ * public/avatars/<id>.png; source and licence of each file in public/avatars/LICENSES.md. If an
+ * image fails to load, an ORIGINAL portrait drawn in code stands in. Motion is CSS only and
+ * switched off under prefers-reduced-motion.
  */
-export const AVATAR_IMAGES_READY = false;
+export const AVATAR_IMAGES_READY = true;
 
 const SKIN = ['#f6d5bd', '#e8b48e', '#c98d62', '#93603f', '#5f3b26'];
 const HAIR = ['#2b1d16', '#5a3825', '#a5682a', '#d9a441', '#9c3b1f', '#c9c9c9'];
@@ -152,7 +152,8 @@ export function Avatar({ avatar, name, photoUrl, size = 40, animated, className 
     <span
       aria-hidden="true"
       className={cn(
-        'inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary text-primary-foreground',
+        'inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full',
+        builtin || google ? 'bg-accent' : 'bg-primary text-primary-foreground',
         animated && 'motion-safe:animate-[avatar-float_6s_ease-in-out_infinite]',
         className,
       )}
@@ -172,7 +173,9 @@ export function Avatar({ avatar, name, photoUrl, size = 40, animated, className 
       ) : builtin && AVATAR_IMAGES_READY && !broken ? (
         // eslint-disable-next-line @next/next/no-img-element -- small static asset
         <img
-          src={`/avatars/${builtin}.webp`}
+          src={`/avatars/${builtin}.png`}
+          loading="lazy"
+          decoding="async"
           alt=""
           width={size}
           height={size}
