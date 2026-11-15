@@ -3,9 +3,10 @@
 // Run it yourself (it handles credentials):
 //
 //   1. Vercel → Account Settings → Tokens → Create (scope: your team, expiry: 1 day).
-//      Save the token, alone, in .secrets/vercel-token.txt (git-ignored). Never paste it in chat.
 //   2. node scripts/vercel-env.mjs              (all variables, Production + Preview, then redeploy)
 //      node scripts/vercel-env.mjs --no-redeploy
+//      It asks for the token in a hidden prompt (nothing is shown or saved). Alternatively put it,
+//      alone, in .secrets/vercel-token.txt (git-ignored) or VERCEL_TOKEN. Never paste it in chat.
 //
 // Reads the variables from .secrets/vercel-production.env (NAME=value lines). Prints only names
 // and HTTP statuses. Uses Vercel's REST API: https://vercel.com/docs/rest-api
@@ -18,14 +19,45 @@ const PROJECT = 'kosh';
 const TEAM_SLUG = 'pratham-v-s-projects';
 const API = 'https://api.vercel.com';
 
+/** Read a line from the terminal without echoing it (the token never appears on screen). */
+function askHidden(question) {
+  return new Promise((resolveAnswer) => {
+    const stdin = process.stdin;
+    if (!stdin.isTTY) {
+      resolveAnswer('');
+      return;
+    }
+    process.stdout.write(question);
+    stdin.setRawMode(true);
+    stdin.resume();
+    stdin.setEncoding('utf8');
+    let answer = '';
+    const onData = (chunk) => {
+      for (const ch of chunk) {
+        if (ch === '\r' || ch === '\n') {
+          stdin.setRawMode(false);
+          stdin.pause();
+          stdin.off('data', onData);
+          process.stdout.write('\n');
+          resolveAnswer(answer);
+          return;
+        }
+        if (ch === '\u0003') process.exit(130); // Ctrl+C
+        if (ch === '\u007f' || ch === '\b') answer = answer.slice(0, -1);
+        else answer += ch;
+      }
+    };
+    stdin.on('data', onData);
+  });
+}
+
 const tokenFile = resolve(ROOT, '.secrets/vercel-token.txt');
-const token = (
+let token = (
   process.env.VERCEL_TOKEN ?? (existsSync(tokenFile) ? readFileSync(tokenFile, 'utf8') : '')
 ).trim();
+if (!token) token = (await askHidden('Paste your Vercel token (hidden), then Enter: ')).trim();
 if (!token) {
-  console.error(
-    'No Vercel token: save one in .secrets/vercel-token.txt (see the top of this file).',
-  );
+  console.error('No Vercel token given.');
   process.exit(2);
 }
 const envFile = resolve(ROOT, '.secrets/vercel-production.env');
