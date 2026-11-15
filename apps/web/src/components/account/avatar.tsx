@@ -147,7 +147,10 @@ export function Avatar({ avatar, name, photoUrl, size = 40, animated, className 
   const builtin = avatar && AVATARS.some((a) => a.id === avatar) ? avatar : null;
   const google = avatar === 'google' && photoUrl?.startsWith('https://') && !broken;
   return (
+    // BUG-030: decorative. The name is always given by the surrounding text or label; visible
+    // initials inside a labelled button ("Account menu") broke WCAG 2.5.3 Label in Name.
     <span
+      aria-hidden="true"
       className={cn(
         'inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary text-primary-foreground',
         animated && 'motion-safe:animate-[avatar-float_6s_ease-in-out_infinite]',

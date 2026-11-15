@@ -168,6 +168,9 @@ test('a slow session call after sign-in does not bounce back to sign-in (BUG-029
 test('settings: change the avatar; the header follows', async ({ page }) => {
   await signIn(page, '/settings');
   await expectAccessible(page, 'settings');
+  // BUG-030: avatars (initials included) are decorative; the menu button's name is its label.
+  const menu = page.getByRole('button', { name: 'Account menu' });
+  await expect(menu.locator(':scope > *').first()).toHaveAttribute('aria-hidden', 'true');
   // BUG-028: your own username was reported as "taken".
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
   await page.waitForTimeout(1000); // past the 300 ms availability debounce
