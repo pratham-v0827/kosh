@@ -5,6 +5,7 @@ import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { Copy } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { ProfileSettings, SecuritySettings } from '@/components/account/account-settings';
 import { useAuth } from '@/components/providers/auth-provider';
 import { useFormat } from '@/components/providers/settings-provider';
 import { Button } from '@/components/ui/button';
@@ -90,6 +91,9 @@ export default function SettingsPage() {
   return (
     <div className="max-w-3xl space-y-6">
       <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
+
+      <ProfileSettings />
+      <SecuritySettings />
 
       <Card>
         <CardHeader>

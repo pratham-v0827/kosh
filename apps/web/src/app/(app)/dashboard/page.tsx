@@ -2,7 +2,7 @@
 
 import { ASSET_CLASS_LABELS } from '@kosh/contracts';
 import { type ChartRange, groupByInstrument, portfolioXirr } from '@kosh/core';
-import { Info, PiggyBank, Plus } from 'lucide-react';
+import { Info, PiggyBank, Plus, Upload } from 'lucide-react';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { AllocationCard } from '@/components/dashboard/allocation-card';
@@ -86,15 +86,22 @@ export default function DashboardPage() {
           icon={PiggyBank}
           title="Your ledger is empty"
           action={
-            <Button asChild>
-              <Link href="/manual/new">
-                <Plus aria-hidden /> Add your first holding
-              </Link>
-            </Button>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button asChild>
+                <Link href="/import">
+                  <Upload aria-hidden /> Import a statement
+                </Link>
+              </Button>
+              <Button asChild variant="outline">
+                <Link href="/manual/new">
+                  <Plus aria-hidden /> Add a holding by hand
+                </Link>
+              </Button>
+            </div>
           }
         >
-          Start with an unlisted share or anything you track by hand. Broker, CAS and crypto imports
-          are coming next.
+          Import a Groww or INDmoney holdings statement, or the Kosh CSV template for any other
+          broker. Or add holdings by hand, including unlisted shares.
         </EmptyState>
       </div>
     );

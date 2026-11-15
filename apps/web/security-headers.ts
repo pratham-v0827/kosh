@@ -37,7 +37,8 @@ export function buildCsp(env: HeaderEnv): string {
       'https://apis.google.com',
     ],
     'style-src': ["'self'", "'unsafe-inline'"],
-    'img-src': ["'self'", 'data:', 'blob:'],
+    // M3.5: Google account photos (profile pictures of Google sign-ins).
+    'img-src': ["'self'", 'data:', 'blob:', 'https://lh3.googleusercontent.com'],
     'font-src': ["'self'"],
     'connect-src': [
       "'self'",

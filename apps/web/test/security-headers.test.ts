@@ -33,6 +33,15 @@ describe('Content-Security-Policy (production)', () => {
     expect(csp).not.toContain('ws:');
   });
 
+  it('M3.5: images from this site, plus Google account photos (and nothing else remote)', () => {
+    expect(directive(csp, 'img-src')).toEqual([
+      "'self'",
+      'data:',
+      'blob:',
+      'https://lh3.googleusercontent.com',
+    ]);
+  });
+
   it('allows only this site and the Firebase/Google sign-in endpoints', () => {
     expect(directive(csp, 'script-src')).toEqual([
       "'self'",
