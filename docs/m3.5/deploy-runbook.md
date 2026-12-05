@@ -33,7 +33,9 @@ works with old and new rules, then the rules.
 2. GitHub → Settings → Environments → `production`: a required reviewer (the owner), deployments
    from `main` only, the secret `FIREBASE_DEPLOY_SERVICE_ACCOUNT` (the key) and the variable
    `FIREBASE_PROJECT_ID`. Then delete the downloaded key file.
-3. Rotate the key yearly, or at once if it may have leaked: create a new key, replace the secret,
+3. The repository variable `KOSH_DEPLOY_RULES=true` turns the workflow on. Until then its job is
+   skipped, so it neither fails nor creates the environment.
+4. Rotate the key yearly, or at once if it may have leaked: create a new key, replace the secret,
    delete the old key in the Google Cloud console (IAM → Service accounts → Keys).
 
 The Admin SDK key used by the app (`FIREBASE_SERVICE_ACCOUNT_JSON_BASE64` on Vercel) is NOT used

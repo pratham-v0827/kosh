@@ -9,7 +9,8 @@ name: Deploy Firebase rules
 # - environment "production" (Settings → Environments), with a required reviewer;
 # - its secret FIREBASE_DEPLOY_SERVICE_ACCOUNT: the JSON key of a deploy-only service account
 #   with Firebase Rules Admin and Cloud Datastore Index Admin, nothing else;
-# - its variable FIREBASE_PROJECT_ID.
+# - its variable FIREBASE_PROJECT_ID;
+# - then the repository variable KOSH_DEPLOY_RULES=true. Until then the job is skipped.
 on:
   push:
     branches: [main]
@@ -30,6 +31,8 @@ jobs:
     name: deploy rules and indexes
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # Off until set up: the repository variable KOSH_DEPLOY_RULES=true turns it on.
+    if: vars.KOSH_DEPLOY_RULES == 'true'
     environment: production
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

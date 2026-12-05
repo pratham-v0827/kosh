@@ -34,6 +34,8 @@ describe('workflows', () => {
     expect(w).toMatch(/push:\n {4}branches: \[main\]/);
     expect(w).not.toMatch(/pull_request/);
     expect(w).toMatch(/environment: production/);
+    // Off until the owner sets it up: a skipped job neither fails nor creates the environment.
+    expect(w).toMatch(/^ {4}if: vars\.KOSH_DEPLOY_RULES == 'true'$/m);
     expect(w.indexOf('pnpm test:rules')).toBeGreaterThan(0);
     expect(w.indexOf('pnpm test:rules')).toBeLessThan(w.indexOf('firebase deploy'));
     expect(w).toMatch(/--only firestore:rules,firestore:indexes/);
