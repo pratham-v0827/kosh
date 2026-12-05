@@ -207,7 +207,8 @@ export default function SettingsPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap items-center gap-2">
-          <code className="rounded bg-muted px-2 py-1 font-mono text-xs break-all">
+          {/* data-volatile: a new id on every test run, so it is masked in screenshot baselines */}
+          <code data-volatile className="rounded bg-muted px-2 py-1 font-mono text-xs break-all">
             {user?.uid}
           </code>
           <Button
