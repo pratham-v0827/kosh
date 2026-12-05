@@ -86,9 +86,21 @@ export const DEFAULT_SETTINGS: Settings = {
 
 export const ExchangeSchema = z.enum(['NSE', 'BSE']);
 
+/**
+ * SEC-019: text a spreadsheet would run as a formula if it were ever exported (CSV injection,
+ * CWE-1236). Holding names are refused when they start like this, wherever they come from.
+ */
+export const startsLikeFormula = (text: string) => /^[=+\-@\t\r]/.test(text.trimStart());
+export const FORMULA_NAME_MESSAGE = 'A name cannot start with =, +, -, @ or a tab';
+
 export const InstrumentInput = z
   .object({
-    name: z.string().trim().min(1, 'Name is required').max(120),
+    name: z
+      .string()
+      .trim()
+      .min(1, 'Name is required')
+      .max(120)
+      .refine((n) => !startsLikeFormula(n), FORMULA_NAME_MESSAGE),
     assetClass: AssetClassSchema,
     /**
      * NSE/BSE or US ticker, AMFI code / ISIN, or coin symbol. Optional for unlisted companies.

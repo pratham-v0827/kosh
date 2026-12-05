@@ -319,15 +319,17 @@ describe('groww.holdings', () => {
     expect(out.totalRows).toBe(11);
   });
 
-  it('keeps formula-looking text as plain text and cuts very long names', () => {
+  // SEC-019 replaced the M3 rule (formula-looking names were kept as plain text): such a row now
+  // needs attention instead.
+  it('refuses formula-looking names and cuts very long names', () => {
     const danger = '=HYPERLINK("http://evil.example","click")';
     const out = statement(
       groww({
         tableRows: [growwRow({ 0: danger }), growwRow({ 0: 'N'.repeat(300), 1: 'INE000A01001' })],
       }),
     );
-    expect(out.holdings[0]!.name).toBe(danger);
-    expect(out.holdings[1]!.name).toHaveLength(120);
+    expect(out.holdings.map((h) => h.name)).not.toContain(danger);
+    expect(out.holdings[0]!.name).toHaveLength(120);
   });
 
   it('flags a buy value that does not match quantity × average price', () => {
@@ -596,5 +598,24 @@ describe('partial matches stay below the confidence threshold', () => {
     // Groww's table without the labels above it is still recognised, a little less surely
     const bare = writeXlsx([{ name: 'S', rows: [GROWW_HEADER, growwRow()] }]);
     expect(growwHoldingsParser.detect(input(bare))).toBe(0.9);
+  });
+});
+
+// SEC-019: a holding name a spreadsheet would run as a formula (CWE-1236) is refused, as it is
+// for Kosh CSV files and manual entry (InstrumentInput).
+describe('SEC-019: Groww names that start like a spreadsheet formula', () => {
+  it('are not imported; the row needs attention', () => {
+    const s = statement(
+      groww({
+        tableRows: [
+          growwRow({ 0: '=HYPERLINK("http://example.invalid","x")' }),
+          growwTableRow(GROWW_ROWS[1]!),
+        ],
+      }),
+    );
+    expect(s.holdings.map((h) => h.name)).toEqual([GROWW_ROWS[1]!.name]);
+    expect(s.issues.map((i) => i.message)).toContain(
+      'A name cannot start with =, +, -, @ or a tab',
+    );
   });
 });
