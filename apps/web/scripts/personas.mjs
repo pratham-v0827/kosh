@@ -6,6 +6,9 @@
 //   pnpm --filter @kosh/web personas reset   --project kosh-prod-ae53 [--persona normal_user]
 //   pnpm --filter @kosh/web personas flag-google --project kosh-prod-ae53   (after the manual
 //       Google sign-up of the google_user persona)
+//   pnpm --filter @kosh/web personas seed --project kosh-prod-ae53 --base-url https://kosh-lime.vercel.app
+//       (INVENTED portfolios from scripts/persona-seed-data.mjs, imported through the app's own
+//       API as the persona; refuses an account that already has data: reset it first)
 //   ... --emulator --project demo-kosh                                      (local emulators)
 //
 // Every persona is a real account flagged as a TEST account on the server only: custom claim
@@ -95,9 +98,9 @@ function fail(message) {
   process.exit(2);
 }
 
-if (!['status', 'create', 'reset', 'flag-google'].includes(command ?? '')) {
+if (!['status', 'create', 'reset', 'flag-google', 'seed'].includes(command ?? '')) {
   fail(
-    'Usage: personas <status|create|reset|flag-google> --project <id> [--persona <name>] [--emulator]',
+    'Usage: personas <status|create|reset|flag-google|seed> --project <id> [--persona <name>] [--emulator] [--base-url <url>]',
   );
 }
 if (!project || !ALLOWED_PROJECTS.includes(project)) {
@@ -277,5 +280,152 @@ if (command === 'status') {
   creds[project][GOOGLE_PERSONA.persona] = { email: config.googleEmail, signIn: 'google' };
   writeCredentials(creds);
   console.log('google_user       flagged as a test account');
+} else if (command === 'seed') {
+  await seed();
 }
 process.exit(0);
+
+/** Where each project's app may be seeded. Nothing else is ever called with a persona's token. */
+function seedTarget() {
+  const allowed = emulator
+    ? ['http://localhost:3000', 'http://127.0.0.1:3000', 'http://127.0.0.1:3100']
+    : ['https://kosh-lime.vercel.app'];
+  const base = (opt('base-url') ?? '').replace(/\/$/, '');
+  if (!allowed.includes(base)) fail(`--base-url must be one of ${allowed.join(', ')}`);
+  return base;
+}
+
+function webApiKey() {
+  if (emulator) return 'demo-api-key';
+  if (process.env.NEXT_PUBLIC_FIREBASE_API_KEY) return process.env.NEXT_PUBLIC_FIREBASE_API_KEY;
+  const file = resolve(SECRETS, 'vercel-production.env');
+  const line = existsSync(file)
+    ? readFileSync(file, 'utf8')
+        .split(/\r?\n/)
+        .find((l) => l.startsWith('NEXT_PUBLIC_FIREBASE_API_KEY='))
+    : undefined;
+  if (!line)
+    fail('No web API key: set NEXT_PUBLIC_FIREBASE_API_KEY or .secrets/vercel-production.env');
+  return line.slice(line.indexOf('=') + 1);
+}
+
+/** An ID token for the persona from a custom token: no password is used or needed. */
+async function idTokenFor(uid) {
+  const host = emulator
+    ? `http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com`
+    : 'https://identitytoolkit.googleapis.com';
+  const res = await fetch(`${host}/v1/accounts:signInWithCustomToken?key=${webApiKey()}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: await auth.createCustomToken(uid), returnSecureToken: true }),
+  });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok || !j.idToken)
+    fail(`Could not sign in as the persona (${res.status} ${j.error?.message ?? ''})`);
+  return j.idToken;
+}
+
+async function seed() {
+  const base = seedTarget();
+  const { seedPlan } = await import('./persona-seed-data.mjs');
+  const support = '../../../packages/parsers/test/support';
+  const { growwSheet, GROWW_SHEET_NAME, indmoneySheet, INDMONEY_SHEET_NAME } = await import(
+    `${support}/fixture-data.ts`
+  );
+  const { writeXlsx } = await import(`${support}/write-xlsx.ts`);
+  const { writeXls } = await import(`${support}/write-xls.ts`);
+  // Yesterday in India, so no trade is ever in the future.
+  const end = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(
+    new Date(Date.now() - 86_400_000),
+  );
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  for (const p of chosen) {
+    const plan = seedPlan(p.persona, end);
+    if (!plan) {
+      console.log(`${p.persona.padEnd(17)} starts empty (nothing to seed)`);
+      continue;
+    }
+    const u = await auth.getUserByEmail(plusAddress(config.inbox, p.tag)).catch(() => null);
+    if (!u) fail(`${p.persona}: missing (run create)`);
+    if (u.customClaims?.test !== true)
+      fail(`${p.persona}: not flagged as a test account; refusing.`);
+    const existing = await Promise.all(
+      ['transactions', 'accounts', 'imports'].map((c) =>
+        db.collection(`users/${u.uid}/${c}`).limit(1).get(),
+      ),
+    );
+    if (existing.some((q) => !q.empty)) {
+      console.log(`${p.persona.padEnd(17)} already has data; run reset first to seed it again`);
+      continue;
+    }
+    const token = await idTokenFor(u.uid);
+    const call = async (method, path, body, form) => {
+      const res = await fetch(`${base}${path}`, {
+        method,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(body ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: form ?? (body ? JSON.stringify(body) : undefined),
+      });
+      const j = await res.json().catch(() => null);
+      if (!res.ok)
+        throw new Error(
+          `${method} ${path} -> ${res.status} ${j?.error?.code ?? ''} ${j?.error?.message ?? ''}`,
+        );
+      return j;
+    };
+    const importFile = async (bytes, fileName, type) => {
+      const form = new FormData();
+      form.append('file', new Blob([bytes], { type }), fileName);
+      const preview = await call('POST', '/api/v1/imports', undefined, form);
+      if (preview.alreadyImported) return 'already imported';
+      if (preview.counts.needsAttention > 0) {
+        const reasons = [...new Set(preview.issues.map((i) => i.message))].slice(0, 5).join('; ');
+        throw new Error(
+          `${fileName}: ${preview.counts.needsAttention} rows need attention (${reasons})`,
+        );
+      }
+      await call('POST', `/api/v1/imports/${preview.importId}/confirm`, {});
+      const added = preview.counts.new ?? preview.counts.added;
+      return `${added} new, ${preview.counts.newHoldings} new holdings${preview.counts.unresolved ? `, ${preview.counts.unresolved} unmatched` : ''}`;
+    };
+
+    console.log(`${p.persona.padEnd(17)} seeding (trades up to ${end})`);
+    for (const [i, f] of plan.csvFiles.entries()) {
+      console.log(
+        `  csv ${i + 1}/${plan.csvFiles.length}: ${await importFile(new TextEncoder().encode(f.csv), `seed-${i + 1}.csv`, 'text/csv')}`,
+      );
+    }
+    if (plan.groww) {
+      const bytes = writeXlsx([
+        {
+          name: GROWW_SHEET_NAME,
+          rows: growwSheet({ rows: plan.groww.rows, asOn: plan.groww.asOn }),
+        },
+      ]);
+      console.log(
+        `  groww statement: ${await importFile(bytes, 'holdings.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')}`,
+      );
+    }
+    if (plan.indmoney) {
+      const bytes = writeXls([
+        {
+          name: INDMONEY_SHEET_NAME,
+          rows: indmoneySheet({ rows: plan.indmoney.rows, asOn: plan.indmoney.asOn }),
+        },
+      ]);
+      console.log(
+        `  indmoney report: ${await importFile(bytes, 'holdings.xls', 'application/vnd.ms-excel')}`,
+      );
+    }
+    for (const [i, h] of plan.manual.entries()) {
+      // Manual edits are limited to 30 a minute per user.
+      if (i) await sleep(4_500);
+      await call('POST', '/api/v1/holdings/manual', h);
+    }
+    if (plan.manual.length) console.log(`  manual: ${plan.manual.length} unlisted holdings`);
+    console.log(`${p.persona.padEnd(17)} seeded`);
+  }
+}
