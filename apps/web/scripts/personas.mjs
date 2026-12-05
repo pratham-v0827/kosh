@@ -9,6 +9,8 @@
 //   pnpm --filter @kosh/web personas seed --project kosh-prod-ae53 --base-url https://kosh-lime.vercel.app
 //       (INVENTED portfolios from scripts/persona-seed-data.mjs, imported through the app's own
 //       API as the persona; refuses an account that already has data: reset it first)
+//   pnpm --filter @kosh/web personas seed-unlisted --project kosh-prod-ae53 --persona hyperactive_user --base-url https://kosh-lime.vercel.app
+//       (finishes a seed that stopped during the unlisted holdings: the missing ones, as one import)
 //   ... --emulator --project demo-kosh                                      (local emulators)
 //
 // Every persona is a real account flagged as a TEST account on the server only: custom claim
@@ -98,9 +100,11 @@ function fail(message) {
   process.exit(2);
 }
 
-if (!['status', 'create', 'reset', 'flag-google', 'seed'].includes(command ?? '')) {
+if (
+  !['status', 'create', 'reset', 'flag-google', 'seed', 'seed-unlisted'].includes(command ?? '')
+) {
   fail(
-    'Usage: personas <status|create|reset|flag-google|seed> --project <id> [--persona <name>] [--emulator] [--base-url <url>]',
+    'Usage: personas <status|create|reset|flag-google|seed|seed-unlisted> --project <id> [--persona <name>] [--emulator] [--base-url <url>]',
   );
 }
 if (!project || !ALLOWED_PROJECTS.includes(project)) {
@@ -282,6 +286,8 @@ if (command === 'status') {
   console.log('google_user       flagged as a test account');
 } else if (command === 'seed') {
   await seed();
+} else if (command === 'seed-unlisted') {
+  await seedUnlisted();
 }
 process.exit(0);
 
@@ -346,10 +352,7 @@ async function seed() {
       console.log(`${p.persona.padEnd(17)} starts empty (nothing to seed)`);
       continue;
     }
-    const u = await auth.getUserByEmail(plusAddress(config.inbox, p.tag)).catch(() => null);
-    if (!u) fail(`${p.persona}: missing (run create)`);
-    if (u.customClaims?.test !== true)
-      fail(`${p.persona}: not flagged as a test account; refusing.`);
+    const u = await seedableUser(p);
     const existing = await Promise.all(
       ['transactions', 'accounts', 'imports'].map((c) =>
         db.collection(`users/${u.uid}/${c}`).limit(1).get(),
@@ -359,38 +362,7 @@ async function seed() {
       console.log(`${p.persona.padEnd(17)} already has data; run reset first to seed it again`);
       continue;
     }
-    const token = await idTokenFor(u.uid);
-    const call = async (method, path, body, form) => {
-      const res = await fetch(`${base}${path}`, {
-        method,
-        headers: {
-          Authorization: `Bearer ${token}`,
-          ...(body ? { 'Content-Type': 'application/json' } : {}),
-        },
-        body: form ?? (body ? JSON.stringify(body) : undefined),
-      });
-      const j = await res.json().catch(() => null);
-      if (!res.ok)
-        throw new Error(
-          `${method} ${path} -> ${res.status} ${j?.error?.code ?? ''} ${j?.error?.message ?? ''}`,
-        );
-      return j;
-    };
-    const importFile = async (bytes, fileName, type) => {
-      const form = new FormData();
-      form.append('file', new Blob([bytes], { type }), fileName);
-      const preview = await call('POST', '/api/v1/imports', undefined, form);
-      if (preview.alreadyImported) return 'already imported';
-      if (preview.counts.needsAttention > 0) {
-        const reasons = [...new Set(preview.issues.map((i) => i.message))].slice(0, 5).join('; ');
-        throw new Error(
-          `${fileName}: ${preview.counts.needsAttention} rows need attention (${reasons})`,
-        );
-      }
-      await call('POST', `/api/v1/imports/${preview.importId}/confirm`, {});
-      const added = preview.counts.new ?? preview.counts.added;
-      return `${added} new, ${preview.counts.newHoldings} new holdings${preview.counts.unresolved ? `, ${preview.counts.unresolved} unmatched` : ''}`;
-    };
+    const { call, importFile } = apiAs(base, await idTokenFor(u.uid));
 
     console.log(`${p.persona.padEnd(17)} seeding (trades up to ${end})`);
     for (const [i, f] of plan.csvFiles.entries()) {
@@ -427,5 +399,86 @@ async function seed() {
     }
     if (plan.manual.length) console.log(`  manual: ${plan.manual.length} unlisted holdings`);
     console.log(`${p.persona.padEnd(17)} seeded`);
+  }
+}
+
+/** A persona's account, only if it exists and carries the server-side test flag. */
+async function seedableUser(p) {
+  const u = await auth.getUserByEmail(plusAddress(config.inbox, p.tag)).catch(() => null);
+  if (!u) fail(`${p.persona}: missing (run create)`);
+  if (u.customClaims?.test !== true) fail(`${p.persona}: not flagged as a test account; refusing.`);
+  return u;
+}
+
+/** The app's API, called as one persona. */
+function apiAs(base, token) {
+  const call = async (method, path, body, form) => {
+    const res = await fetch(`${base}${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: form ?? (body ? JSON.stringify(body) : undefined),
+    });
+    const j = await res.json().catch(() => null);
+    if (!res.ok)
+      throw new Error(
+        `${method} ${path} -> ${res.status} ${j?.error?.code ?? ''} ${j?.error?.message ?? ''}`,
+      );
+    return j;
+  };
+  const importFile = async (bytes, fileName, type) => {
+    const form = new FormData();
+    form.append('file', new Blob([bytes], { type }), fileName);
+    const preview = await call('POST', '/api/v1/imports', undefined, form);
+    if (preview.alreadyImported) return 'already imported';
+    if (preview.counts.needsAttention > 0) {
+      const reasons = [...new Set(preview.issues.map((i) => i.message))].slice(0, 5).join('; ');
+      throw new Error(
+        `${fileName}: ${preview.counts.needsAttention} rows need attention (${reasons})`,
+      );
+    }
+    await call('POST', `/api/v1/imports/${preview.importId}/confirm`, {});
+    const added = preview.counts.new ?? preview.counts.added;
+    return `${added} new, ${preview.counts.newHoldings} new holdings${preview.counts.unresolved ? `, ${preview.counts.unresolved} unmatched` : ''}`;
+  };
+  return { call, importFile };
+}
+
+/**
+ * Finish a seed that stopped during the manual unlisted holdings: the missing ones (by name) go in
+ * as ONE CSV import, without a current price. SEC-018: a manual add per holding re-reads the
+ * whole ledger each time; one import reads it about three times.
+ */
+async function seedUnlisted() {
+  const base = seedTarget();
+  const { seedPlan, unlistedCsv } = await import('./persona-seed-data.mjs');
+  const end = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(
+    new Date(Date.now() - 86_400_000),
+  );
+  for (const p of chosen) {
+    const manual = seedPlan(p.persona, end)?.manual ?? [];
+    if (manual.length === 0) {
+      console.log(`${p.persona.padEnd(17)} has no unlisted holdings to seed`);
+      continue;
+    }
+    const u = await seedableUser(p);
+    const have = await db
+      .collection(`users/${u.uid}/instruments`)
+      .where('assetClass', '==', 'UNLISTED')
+      .select('name')
+      .get();
+    const names = new Set(have.docs.map((d) => d.get('name')));
+    const missing = manual.filter((h) => !names.has(h.instrument.name));
+    if (missing.length === 0) {
+      console.log(`${p.persona.padEnd(17)} already has all ${manual.length} unlisted holdings`);
+      continue;
+    }
+    const { importFile } = apiAs(base, await idTokenFor(u.uid));
+    const file = unlistedCsv(missing);
+    console.log(
+      `${p.persona.padEnd(17)} unlisted (${names.size} already there): ${await importFile(new TextEncoder().encode(file.csv), 'unlisted.csv', 'text/csv')}`,
+    );
   }
 }

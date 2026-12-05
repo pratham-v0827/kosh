@@ -4,7 +4,12 @@
 // the order they are imported).
 import { MAX_FILE_BYTES, MAX_IMPORT_ROWS, runImport } from '@kosh/parsers';
 import { describe, expect, it } from 'vitest';
-import { importCost, IMPORT_COST_LIMIT, seedPlan } from '../scripts/persona-seed-data.mjs';
+import {
+  importCost,
+  IMPORT_COST_LIMIT,
+  seedPlan,
+  unlistedCsv,
+} from '../scripts/persona-seed-data.mjs';
 import { IMPORT_ROWS_PER_DAY, IMPORT_WRITE_BUDGET } from '@/server/limits';
 
 interface CsvFile {
@@ -104,5 +109,32 @@ describe('persona seed data', () => {
     expect(Date.parse(END) - Date.parse(firstDate)).toBeGreaterThan(2.8 * 365 * 86_400_000);
     expect(new Set(p.groww!.rows.map((r) => r.isin)).size).toBe(p.groww!.rows.length);
     expect(p.manual.every((m) => m.tradeDate <= END && Number(m.qty) > 0)).toBe(true);
+  });
+
+  // SEC-018: 30 manual adds re-read the whole 400-holding ledger 30 times (~45,000 reads). The
+  // same holdings as one file cost one preview and one confirm.
+  it('hyperactive_user unlisted holdings fit in one CSV import', () => {
+    const p = plan('hyperactive_user')!;
+    const manual = p.manual as unknown as {
+      instrument: { name: string };
+      qty: string;
+      price: string;
+      tradeDate: string;
+    }[];
+    const file = unlistedCsv(manual.slice(5)) as CsvFile;
+    expect(file.rows).toBe(25);
+    expect(importCost(file.rows, file.newHoldings)).toBeLessThanOrEqual(IMPORT_COST_LIMIT);
+    const parsed = runImport(
+      { bytes: new TextEncoder().encode(file.csv), fileName: 'unlisted.csv' },
+      { today: END, maxRows: MAX_IMPORT_ROWS },
+    );
+    expect(parsed.issues).toEqual([]);
+    expect(parsed.kind).toBe('transactions');
+    if (parsed.kind !== 'transactions') return;
+    expect(parsed.rows.map((r) => r.instrument.name)).toEqual(
+      manual.slice(5).map((m) => m.instrument.name),
+    );
+    expect(parsed.rows.every((r) => r.instrument.assetClass === 'UNLISTED')).toBe(true);
+    expect(parsed.rows.map((r) => r.qty)).toEqual(manual.slice(5).map((m) => m.qty));
   });
 });

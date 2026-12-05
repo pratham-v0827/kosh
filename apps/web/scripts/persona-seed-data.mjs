@@ -165,6 +165,32 @@ const csvCell = (v) => {
 const TYPE_ORDER = { buy: 0, split: 1, bonus: 1, dividend: 2, fee: 2, sell: 3 };
 
 /**
+ * Manual unlisted holdings as one Kosh CSV file of purchases (no current price), in the given
+ * order. SEC-018: one import reads the ledger a few times; a manual add per holding reads it once
+ * per holding.
+ */
+export function unlistedCsv(holdings) {
+  const rows = holdings.map((h) =>
+    CSV_HEADER.map(
+      (k) =>
+        ({
+          date: h.tradeDate,
+          type: 'buy',
+          asset_class: 'unlisted',
+          name: h.instrument.name,
+          quantity: h.qty,
+          price: h.price,
+        })[k],
+    ),
+  );
+  return {
+    rows: rows.length,
+    newHoldings: new Set(holdings.map((h) => h.instrument.name)).size,
+    csv: [CSV_HEADER, ...rows].map((r) => r.map(csvCell).join(',')).join('\n') + '\n',
+  };
+}
+
+/**
  * Split events into CSV files in date order (a sale's purchases always land in the same or an
  * earlier file), each within the import write budget.
  */
