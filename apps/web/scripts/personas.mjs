@@ -11,6 +11,8 @@
 //       API as the persona; refuses an account that already has data: reset it first)
 //   pnpm --filter @kosh/web personas seed-unlisted --project kosh-prod-ae53 --persona hyperactive_user --base-url https://kosh-lime.vercel.app
 //       (finishes a seed that stopped during the unlisted holdings: the missing ones, as one import)
+//   pnpm --filter @kosh/web personas audit --project kosh-prod-ae53 --base-url https://kosh-lime.vercel.app [--only AUTH-01,IDOR-01]
+//       (Phase 4 security audit as security_auditor and ethical_hacker: scripts/persona-audit.mjs)
 //   ... --emulator --project demo-kosh                                      (local emulators)
 //
 // Every persona is a real account flagged as a TEST account on the server only: custom claim
@@ -25,7 +27,7 @@
 // Admin credentials for a real project: .secrets/<project>-service-account.json, or
 // FIREBASE_SERVICE_ACCOUNT_JSON_BASE64 / GOOGLE_APPLICATION_CREDENTIALS.
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cert, initializeApp } from 'firebase-admin/app';
@@ -101,10 +103,12 @@ function fail(message) {
 }
 
 if (
-  !['status', 'create', 'reset', 'flag-google', 'seed', 'seed-unlisted'].includes(command ?? '')
+  !['status', 'create', 'reset', 'flag-google', 'seed', 'seed-unlisted', 'audit'].includes(
+    command ?? '',
+  )
 ) {
   fail(
-    'Usage: personas <status|create|reset|flag-google|seed|seed-unlisted> --project <id> [--persona <name>] [--emulator] [--base-url <url>]',
+    'Usage: personas <status|create|reset|flag-google|seed|seed-unlisted|audit> --project <id> [--persona <name>] [--emulator] [--base-url <url>]',
   );
 }
 if (!project || !ALLOWED_PROJECTS.includes(project)) {
@@ -288,8 +292,104 @@ if (command === 'status') {
   await seed();
 } else if (command === 'seed-unlisted') {
   await seedUnlisted();
+} else if (command === 'audit') {
+  process.exit(await audit());
 }
 process.exit(0);
+
+/**
+ * Phase 4 security audit (scripts/persona-audit.mjs) as security_auditor (A) and ethical_hacker
+ * (B). Prints PASS/FAIL per check and writes artifacts/m3.5-audit/<target>-<time>.json. No token,
+ * email or password is printed or saved. Returns the exit code.
+ */
+async function audit() {
+  const base = seedTarget();
+  const { auditChecks } = await import('./persona-audit.mjs');
+  const persona = (name) => PERSONAS.find((p) => p.persona === name);
+  const [ua, ub] = [
+    await seedableUser(persona('security_auditor')),
+    await seedableUser(persona('ethical_hacker')),
+  ];
+  const tokens = new Map();
+  const tokenOf = (uid) => async (fresh) => {
+    if (fresh || !tokens.has(uid)) tokens.set(uid, await idTokenFor(uid));
+    return tokens.get(uid);
+  };
+  const fsBase = emulator
+    ? `http://${process.env.FIRESTORE_EMULATOR_HOST}/v1/projects/${project}/databases/(default)/documents`
+    : `https://firestore.googleapis.com/v1/projects/${project}/databases/(default)/documents`;
+  const ctx = {
+    base,
+    https: base.startsWith('https://'),
+    emulator,
+    A: { uid: ua.uid, token: tokenOf(ua.uid) },
+    B: { uid: ub.uid, token: tokenOf(ub.uid) },
+    async call(method, path, o = {}) {
+      const headers = { ...(o.token ? { Authorization: `Bearer ${o.token}` } : {}) };
+      let body;
+      if (o.form) body = o.form;
+      else if (o.raw !== undefined) {
+        body = o.raw;
+        headers['Content-Type'] = 'application/json';
+      } else if (o.body !== undefined && method !== 'GET') {
+        body = JSON.stringify(o.body);
+        headers['Content-Type'] = 'application/json';
+      }
+      Object.assign(headers, o.headers ?? {});
+      const started = Date.now();
+      const res = await fetch(`${base}${path}`, { method, headers, body, redirect: 'manual' });
+      const text = await res.text();
+      let json = null;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        // not JSON
+      }
+      return { status: res.status, json, text, headers: res.headers, ms: Date.now() - started };
+    },
+    async fs(method, docPath, token, body, query) {
+      const list = method === 'LIST';
+      const url = `${fsBase}/${docPath}${list ? '?pageSize=1' : query ? `?${query}` : ''}`;
+      const res = await fetch(url, {
+        method: list ? 'GET' : method,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(body ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      await res.arrayBuffer();
+      return { status: res.status };
+    },
+    adminRead: async (path) => (await db.doc(path).get()).data(),
+    adminList: async (path) =>
+      (await db.collection(path).select().limit(50).get()).docs.map((d) => d.id),
+    adminCount: async (path) => (await db.collection(path).count().get()).data().count,
+    claims: async (uid) => (await auth.getUser(uid)).customClaims ?? {},
+  };
+
+  const onlyIds = opt('only')?.split(',');
+  const results = [];
+  for (const c of auditChecks(ctx)) {
+    if (onlyIds && !onlyIds.includes(c.id)) continue;
+    let r;
+    try {
+      r = await c.run();
+    } catch (e) {
+      r = { ok: false, detail: `threw: ${e.message}` };
+    }
+    results.push({ id: c.id, title: c.title, ok: r.ok, detail: r.detail });
+    console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${c.id.padEnd(10)} ${c.title}\n        ${r.detail}`);
+  }
+  const failed = results.filter((r) => !r.ok).length;
+  const target = emulator ? 'emulator' : new URL(base).host;
+  const dir = resolve(ROOT, 'artifacts/m3.5-audit');
+  mkdirSync(dir, { recursive: true });
+  const file = resolve(dir, `${target}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+  writeFileSync(file, JSON.stringify({ target, at: new Date().toISOString(), results }, null, 2));
+  console.log(`\n${results.length - failed} passed, ${failed} failed. Report: ${file}`);
+  return failed === 0 ? 0 : 1;
+}
 
 /** Where each project's app may be seeded. Nothing else is ever called with a persona's token. */
 function seedTarget() {
