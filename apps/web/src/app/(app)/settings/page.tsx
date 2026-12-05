@@ -5,6 +5,7 @@ import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { Copy } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { ProfileSettings, SecuritySettings } from '@/components/account/account-settings';
 import { useAuth } from '@/components/providers/auth-provider';
 import { useFormat } from '@/components/providers/settings-provider';
 import { Button } from '@/components/ui/button';
@@ -90,6 +91,9 @@ export default function SettingsPage() {
   return (
     <div className="max-w-3xl space-y-6">
       <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
+
+      <ProfileSettings />
+      <SecuritySettings />
 
       <Card>
         <CardHeader>
@@ -203,7 +207,8 @@ export default function SettingsPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap items-center gap-2">
-          <code className="rounded bg-muted px-2 py-1 font-mono text-xs break-all">
+          {/* data-volatile: a new id on every test run, so it is masked in screenshot baselines */}
+          <code data-volatile className="rounded bg-muted px-2 py-1 font-mono text-xs break-all">
             {user?.uid}
           </code>
           <Button

@@ -23,12 +23,19 @@ import { HttpError } from './http';
 import {
   appendHistory,
   assertLedgerSize,
+  assertReadBudget,
+  dailyReadBudget,
   type ImportRowCounters,
+  ledgerReads,
+  marketReads,
   nextImportRowCounters,
+  nextReadCounters,
   nextWriteCounters,
+  type ReadCounters,
   type WriteCounters,
 } from './limits';
 import { fxOnDate, manualToPriceInfo, quoteToPriceInfo, readMarket } from './market';
+import { chargeReads } from './read-budget';
 
 /**
  * Ledger service: the ONLY writer of a user's transactions, book, snapshots and series
@@ -193,6 +200,11 @@ export interface LedgerChange {
   manualPrices?: Record<string, { price: string; asOf: string }>;
   /** Record an immutable snapshot (a "refresh"). */
   snapshot?: { trigger: RefreshTrigger };
+  /**
+   * SEC-018: documents this request already read outside the transaction (a refresh's price
+   * lookups), recorded against the user's daily read budget together with the change's own reads.
+   */
+  priorReads?: number;
 }
 
 export interface LedgerResult {
@@ -229,22 +241,64 @@ export async function applyLedgerChange(
   const metaRef = db.doc(`userMeta/${uid}`);
   const now = new Date();
   const today = istToday(now);
+  const trigger = change.snapshot?.trigger;
+  // SEC-018: everything a user starts is metered. The daily job (one snapshot per user per day)
+  // is not, so a user who spent their budget still gets their daily snapshot.
+  const metered = trigger !== 'scheduled';
+  const budget = dailyReadBudget();
+  const priorReads = change.priorReads ?? 0;
+  // Reads billed by every attempt of this transaction (Firestore retries it on contention).
+  let spent = 0;
+  // SEC-002: user edits (not refreshes) are rate limited per user, inside this transaction.
+  const isEdit =
+    !trigger &&
+    ((change.add?.length ?? 0) > 0 ||
+      (change.retire?.length ?? 0) > 0 ||
+      change.importDoc !== undefined ||
+      (change.retireImported?.length ?? 0) > 0 ||
+      change.rekey !== undefined ||
+      (change.instruments?.length ?? 0) > 0 ||
+      Object.keys(change.manualPrices ?? {}).length > 0);
 
-  return db.runTransaction(async (tx: Transaction) => {
+  try {
+    return await db.runTransaction((tx: Transaction) => runChange(tx));
+  } catch (e) {
+    // A change refused after it read the ledger still cost those reads.
+    if (metered && spent + priorReads > 0) {
+      await chargeReads(uid, today, spent + priorReads, db).catch(() => undefined);
+    }
+    throw e;
+  }
+
+  async function runChange(tx: Transaction): Promise<LedgerResult> {
     // ---------- reads (all before writes) ----------
+    // userMeta first: the per-user limits are checked before the (large) ledger is read, so a
+    // refused request costs one read.
+    const metaSnap = await tx.get(metaRef);
+    const metaData = metaSnap.data();
+    if (metered) assertReadBudget(metaData as Partial<ReadCounters> | undefined, today, budget);
+    if (trigger === 'manual' || trigger === 'mcp') enforceRefreshLimits(metaData, now, today);
+    const writeCounters = isEdit
+      ? nextWriteCounters(metaData as Partial<WriteCounters> | undefined, now, today)
+      : null;
+
     const importRef = change.importDoc
       ? userRef.collection('imports').doc(change.importDoc.id)
       : null;
-    const [activeSnap, instSnap, priceSnap, bookSnap, accountSnap, metaSnap, importSnap] =
-      await Promise.all([
-        tx.get(txCol.where('status', '==', 'active')),
-        tx.get(userRef.collection('instruments')),
-        tx.get(userRef.collection('manualPrices')),
-        tx.get(bookRef),
-        tx.get(accountRef),
-        tx.get(metaRef),
-        importRef ? tx.get(importRef) : Promise.resolve(null),
-      ]);
+    const [activeSnap, instSnap, priceSnap, bookSnap, accountSnap, importSnap] = await Promise.all([
+      tx.get(txCol.where('status', '==', 'active')),
+      tx.get(userRef.collection('instruments')),
+      tx.get(userRef.collection('manualPrices')),
+      tx.get(bookRef),
+      tx.get(accountRef),
+      importRef ? tx.get(importRef) : Promise.resolve(null),
+    ]);
+    spent += ledgerReads({
+      transactions: activeSnap.size,
+      instruments: instSnap.size,
+      manualPrices: priceSnap.size,
+      importDoc: importRef !== null,
+    });
 
     // An import is finished exactly once: two confirms (or a confirm racing an undo) cannot both win.
     if (change.importDoc) {
@@ -262,7 +316,6 @@ export async function applyLedgerChange(
       }
     }
 
-    const trigger = change.snapshot?.trigger;
     if (trigger === 'scheduled' && bookSnap.get('lastScheduledDay') === today) {
       return {
         addedIds: [],
@@ -271,21 +324,6 @@ export async function applyLedgerChange(
         skipped: 'ALREADY_SNAPSHOTTED_TODAY' as const,
       };
     }
-    if (trigger === 'manual' || trigger === 'mcp')
-      enforceRefreshLimits(metaSnap.data(), now, today);
-    // SEC-002: user edits (not refreshes) are rate limited per user, inside this transaction.
-    const isEdit =
-      !trigger &&
-      ((change.add?.length ?? 0) > 0 ||
-        (change.retire?.length ?? 0) > 0 ||
-        change.importDoc !== undefined ||
-        (change.retireImported?.length ?? 0) > 0 ||
-        change.rekey !== undefined ||
-        (change.instruments?.length ?? 0) > 0 ||
-        Object.keys(change.manualPrices ?? {}).length > 0);
-    const writeCounters = isEdit
-      ? nextWriteCounters(metaSnap.data() as Partial<WriteCounters> | undefined, now, today)
-      : null;
 
     const active = new Map<string, LedgerTxn>();
     for (const d of activeSnap.docs)
@@ -417,6 +455,7 @@ export async function applyLedgerChange(
     }
 
     const market = await readMarket(tx, Object.keys(instruments), now);
+    spent += marketReads(Object.keys(instruments).length);
 
     // ---------- validate + compose ----------
     const { positions, errors } = buildPositions([...active.values()]);
@@ -530,6 +569,13 @@ export async function applyLedgerChange(
       );
     }
     if (writeCounters) tx.set(metaRef, writeCounters, { merge: true });
+    if (metered) {
+      tx.set(
+        metaRef,
+        nextReadCounters(metaData as Partial<ReadCounters> | undefined, today, spent + priorReads),
+        { merge: true },
+      );
+    }
     if (change.importDoc?.action === 'confirm') {
       // Imported rows per user per day are capped: each row is a Firestore write.
       tx.set(
@@ -668,7 +714,7 @@ export async function applyLedgerChange(
       ...(change.retireImported ? { replaced: change.retireImported.length } : {}),
       ...(change.rekey ? { moved: rekeyIds.length } : {}),
     };
-  });
+  }
 }
 
 function enforceRefreshLimits(meta: Record<string, unknown> | undefined, now: Date, today: string) {

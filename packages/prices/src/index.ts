@@ -78,6 +78,7 @@ export function coverage(env: Record<string, string | undefined>, providers = DE
 }
 export {
   createMockFetch,
+  MOCK_BREACHED_PASSWORDS,
   MOCK_CRYPTO,
   MOCK_ISINS,
   MOCK_NAVS,

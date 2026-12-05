@@ -86,7 +86,41 @@ describe('mock market data, read by the real providers', () => {
     expect(await frankfurterFx.onDate('2026-11-08', ctx)).toMatchObject({ asOf: '2026-11-06' });
   });
 
+  // BUG-032: the previous close and the last chart close moved with the day of the week, so the
+  // day change (and the e2e screenshots that show it) differed from one day to the next.
+  it('gives the same price, previous close and latest closes on every day of the week', async () => {
+    const seen = new Set<string>();
+    for (let d = 16; d <= 22; d++) {
+      const day = new Date(`2026-11-${d}T10:00:00Z`); // Monday 16 … Sunday 22
+      const c: ProviderContext = { fetch: createMockFetch(() => day), now: day, env: {} };
+      const itc = target({ assetClass: 'IN_EQUITY', symbol: 'ITC' });
+      const q = (await yahooProvider.fetch([itc], c)).get(itc.instrumentId);
+      const hist = await fetchDailyHistory(
+        { provider: 'yahoo', symbol: 'ITC.NS', currency: 'INR' },
+        '1y',
+        c,
+      );
+      const fund = await fetchDailyHistory({ provider: 'mfapi', code: '120590' }, '1y', c);
+      const tail = (h: typeof hist) =>
+        h.status === 'ok' ? h.closes.slice(-3).map((x) => x.close) : [];
+      seen.add(JSON.stringify([q?.price, q?.prevClose, tail(hist), tail(fund)]));
+    }
+    expect([...seen]).toHaveLength(1);
+  }, 60_000); // the real Yahoo client spaces its calls out
+
   it('answers 404 for anything that is not market data', async () => {
     expect((await ctx.fetch('https://example.com/')).status).toBe(404);
+  });
+});
+
+describe('mock breached-password range API', () => {
+  it('reports the listed test password in its range, with padding rows', async () => {
+    const { createHash } = await import('node:crypto');
+    const h = createHash('sha1').update('correct horse battery staple').digest('hex').toUpperCase();
+    const body = await (
+      await ctx.fetch(`https://api.pwnedpasswords.com/range/${h.slice(0, 5)}`)
+    ).text();
+    expect(body).toContain(`${h.slice(5)}:12345`);
+    expect(body).toContain(':0');
   });
 });

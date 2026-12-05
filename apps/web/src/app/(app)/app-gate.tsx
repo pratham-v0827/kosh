@@ -12,15 +12,26 @@ import { Skeleton } from '@/components/ui/skeleton';
  * Firestore rules (reads) and by token verification on every API route (writes).
  */
 export function AppGate({ children }: { children: ReactNode }) {
-  const { user, loading } = useAuth();
+  const { user, account, loading } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
+  const next = encodeURIComponent(pathname);
+  // M3.5: an account must verify its email, then finish its profile (username + consent).
+  const step = !account
+    ? null
+    : !account.emailVerified
+      ? `/verify-email?next=${next}`
+      : !account.hasProfile
+        ? `/onboarding?next=${next}`
+        : null;
 
   useEffect(() => {
-    if (!loading && !user) router.replace(`/sign-in?next=${encodeURIComponent(pathname)}`);
-  }, [loading, user, router, pathname]);
+    if (loading) return;
+    if (!user) router.replace(`/sign-in?next=${next}`);
+    else if (step) router.replace(step);
+  }, [loading, user, step, router, next]);
 
-  if (loading || !user) return <AppSkeleton />;
+  if (loading || !user || !account || step) return <AppSkeleton />;
 
   return (
     <SettingsProvider>

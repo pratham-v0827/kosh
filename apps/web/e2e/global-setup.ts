@@ -23,5 +23,5 @@ async function waitForEmulators(timeoutMs = 120_000) {
 export default async function globalSetup() {
   await waitForEmulators();
   if (process.env.KOSH_E2E_LIVE !== '1') await clearMarketData();
-  await resetE2EUser();
+  await resetE2EUser('http://127.0.0.1:3100');
 }

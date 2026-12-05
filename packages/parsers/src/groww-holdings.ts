@@ -1,3 +1,4 @@
+import { FORMULA_NAME_MESSAGE, startsLikeFormula } from '@kosh/contracts';
 import { ImportError } from './errors';
 import {
   cellText,
@@ -130,6 +131,7 @@ export const growwHoldingsParser: Parser = {
       const average = cellDecimal(cell(r, 'averagebuyprice'));
       const before = issues.length;
       if (name === '') bad('Stock Name', 'The name is missing');
+      else if (startsLikeFormula(name)) bad('Stock Name', FORMULA_NAME_MESSAGE); // SEC-019
       if (!/^IN[A-Z0-9]{10}$/.test(isin)) bad('ISIN', 'This is not a valid Indian ISIN');
       else if (seen.has(isin)) bad('ISIN', 'This ISIN is listed more than once in the file');
       if (quantity === 'empty') bad('Quantity', 'The quantity is missing');

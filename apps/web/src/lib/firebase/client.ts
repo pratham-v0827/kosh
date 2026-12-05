@@ -7,6 +7,7 @@ import {
   getAuth,
   indexedDBLocalPersistence,
   initializeAuth,
+  setPersistence,
 } from 'firebase/auth';
 import { connectFirestoreEmulator, type Firestore, getFirestore } from 'firebase/firestore';
 
@@ -67,6 +68,17 @@ export function clientAuth(): Auth {
     connectAuthEmulator(auth, `http://${emulatorHost()}:9099`, { disableWarnings: true });
   }
   return auth;
+}
+
+/**
+ * "Remember me" (docs/m3.5/auth-design.md §8): ticked keeps this device signed in after the
+ * browser closes; unticked ends the session with the tab or window. Call before signing in.
+ */
+export async function setRememberMe(remember: boolean) {
+  await setPersistence(
+    clientAuth(),
+    remember ? browserLocalPersistence : browserSessionPersistence,
+  );
 }
 
 /** Browser-side Firestore (read-only use: all writes go through the API, except settings). */

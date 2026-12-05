@@ -1,0 +1,11 @@
+name: Kosh CodeQL config
+
+# js/insufficient-password-hash is off. Kosh never stores or verifies password hashes: Firebase
+# Authentication does. The rule's only matches are the breached-password check
+# (apps/web/src/server/breached.ts) and its mock for emulator tests, which must use SHA-1 because
+# the Have I Been Pwned range API (k-anonymity) requires it. The hash is never stored, and only
+# its first 5 characters leave the server. apps/web/test/workflows.test.ts fails if any other
+# code hashes a password, so this exclusion cannot hide a real one. (PR #28, alert 5.)
+query-filters:
+  - exclude:
+      id: js/insufficient-password-hash

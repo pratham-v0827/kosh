@@ -164,6 +164,7 @@ cover only formats that have been seen; the Groww order-history layout has not b
 
 ## 7. Reading the files safely
 
-Cells are data only: formulas are never evaluated, and text beginning with `=`, `+`, `-` or `@` is
-stored and shown as plain text. Hard limits apply before and during reading: 4 MB file, a cap on
+Cells are data only: formulas are never evaluated. A holding name beginning with `=`, `+`, `-`, `@`,
+a tab or a carriage return is refused (the row needs attention), so a later export can never hand a
+spreadsheet a formula (SEC-019; until M3.5 such names were stored as plain text). Hard limits apply before and during reading: 4 MB file, a cap on
 decompressed size (zip bombs), on sheets, rows and cells, and a time budget.

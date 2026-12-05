@@ -43,10 +43,29 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // ---------- M3.5: sessions, verified email, profile ----------
+    // "Sign out of all devices" and password changes store users/{uid}.sessionsValidAfter
+    // (whole seconds). A sign-in from that second or earlier reads nothing (BUG-027: <=).
+    function sessionOk(user) {
+      return !('sessionsValidAfter' in user) || request.auth.token.auth_time > user.sessionsValidAfter;
+    }
+    // Data is open only to members: verified email (Google accounts always are; username
+    // sign-ins arrive as custom tokens and are NOT exempt) and a profile (username + consent).
+    function member(uid) {
+      let user = get(/databases/$(database)/documents/users/$(uid)).data;
+      return isOwner(uid) && notBlocked()
+        && request.auth.token.get('email_verified', false) == true
+        && sessionOk(user)
+        && 'profile' in user && 'username' in user.profile;
+    }
+
     // ---------- private user data ----------
     match /users/{uid} {
-      allow get: if isOwner(uid) && notBlocked();
-      allow update: if isOwner(uid) && notBlocked()
+      // The owner reads their own document even before verifying or finishing onboarding, so
+      // the app can say what is still needed. Profile, consent, cut-off and test-account fields
+      // are written by the server only (see the update rule below).
+      allow get: if isOwner(uid) && notBlocked() && sessionOk(resource.data);
+      allow update: if isOwner(uid) && notBlocked() && sessionOk(resource.data)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['settings', 'updatedAt'])
         && validSettings(request.resource.data.settings)
         && request.resource.data.updatedAt == request.time;
@@ -55,9 +74,9 @@ service cloud.firestore {
       // Readable subcollections. 'connections' (encrypted broker tokens) is intentionally
       // absent, so it falls through to default deny for every client, including the owner.
       match /{sub}/{docId} {
-        allow read: if isOwner(uid) && notBlocked()
+        allow read: if member(uid)
           && sub in ['accounts', 'transactions', 'corporateActions', 'book', 'snapshots',
-                     'series', 'imports', 'mcpAudit', 'instruments', 'manualPrices'];
+                     'series', 'imports', 'mcpAudit', 'instruments', 'manualPrices', 'consents'];
         allow write: if false;
       }
       // There is deliberately NO rule granting isAdmin() anything under /users.

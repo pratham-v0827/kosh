@@ -20,6 +20,18 @@ const settings = {
   email: { enabled: false, frequency: 'weekly' },
 };
 
+/** M3.5: a member has a Kosh profile (username + consent done). */
+const profileOf = (name: string) => ({
+  displayName: name,
+  username: name,
+  avatar: 'w01',
+  adult: true,
+});
+/** Sign-in time of the test tokens (seconds). */
+const SIGNED_IN_AT = 1_790_000_000;
+/** Claims of a normal member's token: verified email, signed in at SIGNED_IN_AT. */
+const member = { email_verified: true, auth_time: SIGNED_IN_AT };
+
 beforeAll(async () => {
   env = await initializeTestEnvironment({
     projectId: 'demo-kosh-rules',
@@ -37,11 +49,13 @@ beforeEach(async () => {
   await env.clearFirestore();
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
-    await db.doc('users/alice').set({ settings, updatedAt: new Date(0) });
+    await db
+      .doc('users/alice')
+      .set({ settings, updatedAt: new Date(0), profile: profileOf('alice') });
     await db.doc('users/alice/transactions/t1').set({ instrumentId: 'INE002A01018', qty: '10' });
     await db.doc('users/alice/book/current').set({ version: 1 });
     await db.doc('users/alice/connections/kite').set({ ciphertext: 'xxx' });
-    await db.doc('users/bob').set({ settings, updatedAt: new Date(0) });
+    await db.doc('users/bob').set({ settings, updatedAt: new Date(0), profile: profileOf('bob') });
     await db.doc('userMeta/alice').set({ status: 'active', refreshCount: 3 });
     await db.doc('userMeta/bob').set({ status: 'active', refreshCount: 1 });
     await db.doc('instruments/INE002A01018').set({ name: 'Reliance Industries' });
@@ -200,10 +214,100 @@ describe('per-user instruments and manual prices (M1)', () => {
   });
 });
 
-const alice = () => env.authenticatedContext('alice').firestore();
-const bob = () => env.authenticatedContext('bob').firestore();
-const admin = () => env.authenticatedContext('root', { role: 'admin' }).firestore();
-const blockedAlice = () => env.authenticatedContext('alice', { blocked: true }).firestore();
+const alice = () => env.authenticatedContext('alice', member).firestore();
+const bob = () => env.authenticatedContext('bob', member).firestore();
+const admin = () => env.authenticatedContext('root', { ...member, role: 'admin' }).firestore();
+const blockedAlice = () =>
+  env.authenticatedContext('alice', { ...member, blocked: true }).firestore();
+const unverifiedAlice = () =>
+  env.authenticatedContext('alice', { ...member, email_verified: false }).firestore();
+
+describe('M3.5: verified email, profile and session cut-off', () => {
+  it('an unverified sign-in reads its own user document but none of its data', async () => {
+    await assertSucceeds(unverifiedAlice().doc('users/alice').get());
+    await assertFails(unverifiedAlice().doc('users/alice/transactions/t1').get());
+    await assertFails(unverifiedAlice().doc('users/alice/book/current').get());
+  });
+
+  it('without a profile (username + consent), data stays closed', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await ctx
+        .firestore()
+        .doc('users/alice')
+        .set({ settings, updatedAt: new Date(0) });
+    });
+    await assertSucceeds(alice().doc('users/alice').get());
+    await assertFails(alice().doc('users/alice/book/current').get());
+  });
+
+  it('after "sign out everywhere", a sign-in from that second or before reads nothing', async () => {
+    for (const cutOff of [SIGNED_IN_AT, SIGNED_IN_AT + 60]) {
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        await ctx.firestore().doc('users/alice').update({ sessionsValidAfter: cutOff });
+      });
+      await assertFails(alice().doc('users/alice').get());
+      await assertFails(alice().doc('users/alice/book/current').get());
+      await assertFails(
+        alice()
+          .doc('users/alice')
+          .update({
+            'settings.theme': 'dark',
+            updatedAt: (
+              await import('firebase/compat/app')
+            ).default.firestore.FieldValue.serverTimestamp(),
+          }),
+      );
+    }
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await ctx
+        .firestore()
+        .doc('users/alice')
+        .update({ sessionsValidAfter: SIGNED_IN_AT - 1 });
+    });
+    await assertSucceeds(alice().doc('users/alice/book/current').get());
+  });
+
+  it('clients cannot set their profile, session cut-off or test-account flags', async () => {
+    for (const field of [
+      { profile: { ...profileOf('alice'), username: 'admin' } },
+      { sessionsValidAfter: 0 },
+      { isTestAccount: true },
+      { persona: 'security_auditor' },
+    ]) {
+      await assertFails(
+        alice()
+          .doc('users/alice')
+          .update({ ...field, updatedAt: new Date() }),
+      );
+    }
+  });
+
+  it('consent records: the owner reads them, nobody writes them', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await ctx
+        .firestore()
+        .doc('users/alice/consents/c1')
+        .set({ type: 'terms', version: 'v', accepted: true });
+    });
+    await assertSucceeds(alice().doc('users/alice/consents/c1').get());
+    await assertFails(bob().doc('users/alice/consents/c1').get());
+    await assertFails(
+      alice().doc('users/alice/consents/c2').set({ type: 'emails', accepted: true }),
+    );
+    await assertFails(alice().doc('users/alice/consents/c1').delete());
+  });
+
+  it('usernames, holds and rate-limit counters are server-only', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().doc('usernames/alice').set({ uid: 'alice' });
+    });
+    for (const path of ['usernames/alice', 'usernameHolds/alice', 'authLimits/x']) {
+      await assertFails(alice().doc(path).get());
+      await assertFails(alice().doc(path).set({ uid: 'alice' }));
+    }
+    await assertFails(alice().collection('usernames').get());
+  });
+});
 const anon = () => env.unauthenticatedContext().firestore();
 
 describe('per-user isolation', () => {

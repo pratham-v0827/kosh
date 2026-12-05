@@ -12,8 +12,10 @@
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
+    "test:emulator": "vitest run --config vitest.emulator.config.ts",
     "e2e": "playwright test",
-    "e2e:live": "playwright test --config playwright.live.config.ts"
+    "e2e:live": "playwright test --config playwright.live.config.ts",
+    "personas": "node scripts/personas.mjs"
   },
   "dependencies": {
     "@kosh/contracts": "workspace:*",

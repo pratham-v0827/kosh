@@ -13,6 +13,7 @@ import {
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import type { ReactNode } from 'react';
+import { Avatar } from '@/components/account/avatar';
 import { CommandPalette, openCommandPalette } from '@/components/command-palette';
 import { Logo } from '@/components/logo';
 import { RefreshControl } from '@/components/refresh-control';
@@ -28,6 +29,7 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { useProfile } from '@/lib/hooks';
 import { cn } from '@/lib/utils';
 
 const NAV = [
@@ -43,6 +45,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { user, signOut } = useAuth();
+  const profileDoc = useProfile();
+  const profile = profileDoc.status === 'ready' ? profileDoc.data : null;
   const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
 
   return (
@@ -77,17 +81,24 @@ export function AppShell({ children }: { children: ReactNode }) {
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="sm" aria-label="Account menu" className="gap-2">
-                  <span
-                    aria-hidden
-                    className="grid size-7 place-items-center rounded-full bg-primary text-xs font-semibold text-primary-foreground"
-                  >
-                    {(user?.displayName ?? user?.email ?? '?').slice(0, 1).toUpperCase()}
-                  </span>
+                  <Avatar
+                    avatar={profile?.avatar}
+                    name={profile?.displayName ?? user?.displayName ?? user?.email ?? '?'}
+                    photoUrl={user?.photoURL}
+                    size={28}
+                  />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-56">
-                <DropdownMenuLabel className="truncate font-normal text-muted-foreground">
-                  {user?.email ?? 'Signed in'}
+                <DropdownMenuLabel className="font-normal">
+                  <span className="block truncate font-medium">
+                    {profile?.displayName ?? user?.email ?? 'Signed in'}
+                  </span>
+                  {profile?.username && (
+                    <span className="block truncate text-xs text-muted-foreground">
+                      @{profile.username}
+                    </span>
+                  )}
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={openCommandPalette}>

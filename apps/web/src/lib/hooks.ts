@@ -53,6 +53,19 @@ function useOwnDoc<T>(path: (uid: string) => string, fallback: T | null): Loadab
 /** The user's book (holdings + totals). `data` is null before the first holding is added. */
 export const useBook = () => useOwnDoc<Book>((uid) => `users/${uid}/book/current`, null);
 
+/** The Kosh profile (M3.5): name, username and avatar. */
+export interface Profile {
+  displayName: string;
+  username: string;
+  avatar: string;
+}
+
+export function useProfile(): Loadable<Profile | null> {
+  const d = useOwnDoc<{ profile?: Profile }>((uid) => `users/${uid}`, null);
+  if (d.status !== 'ready') return d;
+  return { status: 'ready', data: d.data?.profile ?? null };
+}
+
 /** The user's settings, kept in sync with the theme. */
 export function useSettings(): Loadable<Settings> {
   const doc = useOwnDoc<{ settings: Settings }>((uid) => `users/${uid}`, null);

@@ -1,13 +1,15 @@
 /**
  * MOCK market data for end-to-end tests and recorded walkthroughs: a stand-in `fetch` that answers
- * every provider Kosh calls (Yahoo chart and search, AMFI, mfapi, Frankfurter, CoinDCX) with
+ * every provider Kosh calls (Yahoo chart and search, AMFI, mfapi, Frankfurter, CoinDCX, and the
+ * breached-password range API) with
  * INVENTED, deterministic data, so a run never touches a third-party service and shows the same
  * values every day. Never used unless KOSH_MOCK_PRICES=true on an emulator setup (see the web
  * app's emulator guard); every quote it produces still goes through the real parsers.
  *
  * - The latest price of each instrument is fixed (MOCK_PRICES, or one derived from its symbol).
- * - Histories are a smooth made-up curve ending at that price TODAY (anchored to the current day,
- *   so values do not drift from day to day; dates on charts do).
+ * - Histories are a smooth made-up curve ending at that price on the latest weekday, indexed by
+ *   trading day, so values (including the previous close) are the same every day, weekends
+ *   included; only the dates on charts move.
  * - USD→INR is a constant 88.25 on every date.
  * - Tickers starting with ZZ, and ISINs the table does not know, are "not found".
  */
@@ -78,6 +80,31 @@ export const MOCK_CRYPTO: Record<string, { last: number; change24h: number }> = 
 
 export const MOCK_USD_INR = 88.25;
 
+/** Passwords the mock breached-password service reports as breached (for tests). */
+export const MOCK_BREACHED_PASSWORDS = ['correct horse battery staple'];
+
+async function sha1Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)]
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+    .toUpperCase();
+}
+
+/** Have I Been Pwned's range API: suffixes in the range, plus padding rows (count 0). */
+async function pwnedRange(prefix: string): Promise<Response> {
+  const rows: string[] = [];
+  for (const p of MOCK_BREACHED_PASSWORDS) {
+    const h = await sha1Hex(p);
+    if (h.startsWith(prefix.toUpperCase())) rows.push(`${h.slice(5)}:12345`);
+  }
+  rows.push('0000000000000000000000000000000000A:0', '0000000000000000000000000000000000B:0');
+  return new Response(rows.join('\r\n'), {
+    status: 200,
+    headers: { 'Content-Type': 'text/plain' },
+  });
+}
+
 const DAY = 86_400_000;
 
 function hash(s: string): number {
@@ -108,6 +135,20 @@ function weekdaysBack(today: number, days: number): number[] {
   }
   return out;
 }
+
+/**
+ * The weekdays in the `days` calendar days up to `anchor` (itself a weekday), oldest first. `k` is
+ * calendar days before the anchor (for dates), `i` trading days before it (0 = the anchor). Prices
+ * follow `i`, so the latest closes and the previous close are the same on every day of the week,
+ * weekends included (BUG-032).
+ */
+function tradingDays(anchor: number, days: number): { k: number; i: number }[] {
+  const ks = weekdaysBack(anchor, days);
+  return ks.map((k, idx) => ({ k, i: ks.length - 1 - idx }));
+}
+
+/** Price `i` trading days before the latest, as a share of the latest (5 trading days a week). */
+const tradingFactor = (symbol: string, i: number) => factor(symbol, (i * 7) / 5);
 
 const startOfUtcDay = (now: Date) =>
   Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
@@ -145,13 +186,13 @@ function yahooChart(symbol: string, range: string, now: Date): Response {
   const indian =
     symbol.endsWith('.NS') || symbol.endsWith('.BO') || symbol === '^NSEI' || symbol === '^BSESN';
   const base = mockPrice(symbol.endsWith('.BO') ? `${symbol.slice(0, -3)}.NS` : symbol);
-  const today = startOfUtcDay(now);
+  const anchor = lastWeekday(now.getTime());
   const span = { '5d': 7, '1mo': 31, '1y': 366, '10y': 3653 }[range] ?? 7;
-  const ks = weekdaysBack(today, span);
+  const days = tradingDays(anchor, span);
   // 15:00 UTC is the same calendar day in Kolkata (20:30) and New York (10:00 or 11:00).
-  const timestamp = ks.map((k) => Math.floor((today - k * DAY + 15 * 3_600_000) / 1000));
-  const close = ks.map((k) => round(base * factor(symbol, k), 2));
-  const last = ks.at(-1) === 0 ? close.at(-1)! : round(base, 2);
+  const timestamp = days.map(({ k }) => Math.floor((anchor - k * DAY + 15 * 3_600_000) / 1000));
+  const close = days.map(({ i }) => round(base * tradingFactor(symbol, i), 2));
+  const last = close.at(-1)!; // i = 0: the fixed price
   return json({
     chart: {
       result: [
@@ -186,12 +227,12 @@ function mfapi(path: string, now: Date): Response {
   const m = /^\/mf\/(\d{4,7})(\/latest)?$/.exec(path);
   const fund = m ? MOCK_NAVS[m[1]!] : undefined;
   if (!m || !fund) return json({ status: 'ERROR', data: [] });
-  const today = startOfUtcDay(now);
-  const ks = m[2] ? [weekdaysBack(today, 3).at(-1)!] : weekdaysBack(today, 3653);
-  const data = ks
-    .map((k) => ({
-      date: ddmmyyyy(today - k * DAY),
-      nav: (fund.nav * factor(m[1]!, k)).toFixed(4),
+  const anchor = lastWeekday(now.getTime());
+  const days = tradingDays(anchor, m[2] ? 0 : 3653);
+  const data = days
+    .map(({ k, i }) => ({
+      date: ddmmyyyy(anchor - k * DAY),
+      nav: (fund.nav * tradingFactor(m[1]!, i)).toFixed(4),
     }))
     .reverse(); // newest first, as mfapi sends it
   return json({
@@ -265,6 +306,11 @@ export function createMockFetch(clock: () => Date = () => new Date()): typeof fe
         break;
       case 'api.frankfurter.dev':
         return frankfurter(url.pathname, now);
+      case 'api.pwnedpasswords.com': {
+        const m = /^\/range\/([0-9A-Fa-f]{5})$/.exec(url.pathname);
+        if (m) return pwnedRange(m[1]!);
+        break;
+      }
       case 'api.coindcx.com':
         if (url.pathname === '/exchange/ticker') return coindcx(now);
         break;

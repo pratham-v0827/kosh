@@ -151,6 +151,7 @@ These keep one account from using up the free quota for everyone
 (details: [audits/phase3-security.md](audits/phase3-security.md)):
 
 - Each user: 30 edits a minute, 500 a day; one refresh every 5 minutes, 30 a day; at most 500 holdings and 5,000 transactions.
+- Each user: at most 10,000 Firestore reads a day (`KOSH_DAILY_READ_BUDGET`). Every change, refresh and file upload re-reads that user's whole portfolio, so the limit is reached after about 50 changes at 50 holdings, or about 6 at 400 holdings (about 1,500 reads each). The user is then asked to try again tomorrow. The daily snapshot still runs. With the default, five users at their limit use the whole free quota; lower it if you have more active users.
 - `/api/cron/daily` answers 503 unless `CRON_SECRET` is at least 32 random characters.
 - `/api/health` is public but read-only and cached, and shows only `ok` or `degraded`.
 - The app refuses to start in emulator mode on Vercel, and sends a Content-Security-Policy on every page.

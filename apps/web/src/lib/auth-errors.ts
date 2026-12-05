@@ -21,7 +21,9 @@ const DEAD_SESSION_CODES = new Set([
 export function sessionEndReason(e: unknown): 'expired' | 'blocked' | null {
   if (e instanceof ApiRequestError) {
     if (e.status === 401) return 'expired';
-    if (e.status === 403) return 'blocked';
+    // M3.5: other 403s (EMAIL_NOT_VERIFIED, PROFILE_REQUIRED) mean "finish setting up", not
+    // "signed out": only an admin block ends the session.
+    if (e.status === 403 && e.code === 'BLOCKED') return 'blocked';
     return null;
   }
   const code = (e as { code?: unknown } | null)?.code;

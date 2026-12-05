@@ -1,0 +1,68 @@
+name: Deploy Firebase rules
+
+# Firestore security rules and indexes are deployed from main, after their emulator tests pass,
+# so production never runs rules that are not in the repository (M3.5: rules deployed by hand
+# ran ahead of the code). The app itself is deployed by Vercel's Git integration from the same
+# push, so a rules change must work with both the code before it and the code after it.
+#
+# Needs (none is created by this file):
+# - environment "production" (Settings → Environments), with a required reviewer;
+# - its secret FIREBASE_DEPLOY_SERVICE_ACCOUNT: the JSON key of a deploy-only service account
+#   with Firebase Rules Admin and Cloud Datastore Index Admin, nothing else;
+# - its variable FIREBASE_PROJECT_ID;
+# - then the repository variable KOSH_DEPLOY_RULES=true. Until then the job is skipped.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'firebase/**'
+      - 'firebase.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-firebase
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: deploy rules and indexes
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Off until set up: the repository variable KOSH_DEPLOY_RULES=true turns it on.
+    if: vars.KOSH_DEPLOY_RULES == 'true'
+    environment: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0 (Firebase emulators need JDK 21+)
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: pnpm install --frozen-lockfile
+      # The exact rules being deployed pass their tests first.
+      - run: pnpm test:rules
+      - name: Deploy to Firestore
+        env:
+          SERVICE_ACCOUNT: ${{ secrets.FIREBASE_DEPLOY_SERVICE_ACCOUNT }}
+          PROJECT: ${{ vars.FIREBASE_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SERVICE_ACCOUNT" ] || [ -z "$PROJECT" ]; then
+            echo "::error::Set FIREBASE_DEPLOY_SERVICE_ACCOUNT and FIREBASE_PROJECT_ID on the production environment"
+            exit 1
+          fi
+          key="$RUNNER_TEMP/deploy-key.json"
+          trap 'rm -f "$key"' EXIT
+          umask 077
+          printf '%s' "$SERVICE_ACCOUNT" > "$key"
+          GOOGLE_APPLICATION_CREDENTIALS="$key" pnpm exec firebase deploy \
+            --only firestore:rules,firestore:indexes --project "$PROJECT" --non-interactive

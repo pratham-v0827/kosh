@@ -48,7 +48,7 @@ const PAGES: { path: string; name: string; ready: (p: Page) => Promise<void> }[]
     name: 'import',
     ready: async (p) => {
       await expect(p.getByText('Import history', { exact: true })).toBeVisible();
-      await expect(p.getByText('Last imported').first()).toBeVisible();
+      await expect(p.getByText('Last imported').filter({ visible: true }).first()).toBeVisible();
     },
   },
   {

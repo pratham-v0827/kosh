@@ -1,9 +1,14 @@
 import 'server-only';
 import type { AssetClass } from '@kosh/core';
 import { DEFAULT_PROVIDERS, type PriceTarget, refreshQuotes } from '@kosh/prices';
-import { FieldPath } from 'firebase-admin/firestore';
+import {
+  type DocumentSnapshot,
+  FieldPath,
+  type QueryDocumentSnapshot,
+} from 'firebase-admin/firestore';
 import { adminDb } from '@/lib/firebase/admin';
 import { HttpError } from './http';
+import { assertReadBudget, queryReads, type ReadCounters } from './limits';
 import { refreshIndices } from './indices';
 import {
   applyLedgerChange,
@@ -14,13 +19,20 @@ import {
 } from './ledger';
 import { FirestoreQuoteCache, providerContext, refreshFx } from './market';
 
-/** Targets for a user's open, listed holdings. Only public symbols leave the server. */
-async function userTargets(uid: string): Promise<PriceTarget[]> {
+/**
+ * Targets for a user's open, listed holdings. Only public symbols leave the server. `reads` is
+ * the documents read to find them (SEC-018).
+ */
+async function userTargets(uid: string): Promise<{ targets: PriceTarget[]; reads: number }> {
   const db = adminDb();
   const [instSnap, bookSnap] = await Promise.all([
     db.collection(`users/${uid}/instruments`).get(),
     db.doc(`users/${uid}/book/current`).get(),
   ]);
+  return { targets: targetsFrom(instSnap.docs, bookSnap), reads: queryReads(instSnap.size) + 1 };
+}
+
+function targetsFrom(instDocs: QueryDocumentSnapshot[], bookSnap: DocumentSnapshot): PriceTarget[] {
   const holdings = (bookSnap.get('holdings') ?? {}) as Record<
     string,
     { instrumentId: string; qty: string }
@@ -30,7 +42,7 @@ async function userTargets(uid: string): Promise<PriceTarget[]> {
       .filter((h) => Number(h.qty) > 0)
       .map((h) => h.instrumentId),
   );
-  return instSnap.docs
+  return instDocs
     .filter((d) => open.has(d.id) && d.get('symbol') && d.get('assetClass') !== 'UNLISTED')
     .map((d) => ({
       instrumentId: d.id,
@@ -40,9 +52,14 @@ async function userTargets(uid: string): Promise<PriceTarget[]> {
     }));
 }
 
-/** Fast pre-check so a rate-limited user doesn't trigger provider calls (authoritative check is in the transaction). */
-async function precheckLimits(uid: string) {
+/**
+ * Fast pre-check so a limited user doesn't trigger provider calls or price reads (the
+ * authoritative checks are in the ledger transaction).
+ */
+async function precheckLimits(uid: string, trigger: RefreshTrigger, today: string) {
   const meta = (await adminDb().doc(`userMeta/${uid}`).get()).data();
+  assertReadBudget(meta as Partial<ReadCounters> | undefined, today); // SEC-018
+  if (trigger !== 'manual' && trigger !== 'mcp') return;
   const last = meta?.lastManualRefreshAt?.toDate?.() as Date | undefined;
   if (last && Date.now() - last.getTime() < REFRESH_COOLDOWN_MS) {
     const retryAfter = Math.ceil((REFRESH_COOLDOWN_MS - (Date.now() - last.getTime())) / 1000);
@@ -53,7 +70,7 @@ async function precheckLimits(uid: string) {
       { retryAfter },
     );
   }
-  if (meta?.refreshDay === istToday() && Number(meta?.refreshesToday ?? 0) >= REFRESH_DAILY_LIMIT) {
+  if (meta?.refreshDay === today && Number(meta?.refreshesToday ?? 0) >= REFRESH_DAILY_LIMIT) {
     throw new HttpError(
       429,
       'REFRESH_DAILY_LIMIT',
@@ -64,9 +81,9 @@ async function precheckLimits(uid: string) {
 }
 
 export async function refreshUser(uid: string, trigger: RefreshTrigger) {
-  if (trigger === 'manual' || trigger === 'mcp') await precheckLimits(uid);
   const now = new Date();
-  const targets = await userTargets(uid);
+  await precheckLimits(uid, trigger, istToday(now));
+  const { targets, reads } = await userTargets(uid);
   const prices = await refreshQuotes({
     targets,
     cache: new FirestoreQuoteCache(),
@@ -74,7 +91,11 @@ export async function refreshUser(uid: string, trigger: RefreshTrigger) {
     ctx: providerContext(now),
   });
   await refreshFx(now);
-  const result = await applyLedgerChange(uid, { snapshot: { trigger } });
+  const result = await applyLedgerChange(uid, {
+    snapshot: { trigger },
+    // userMeta, the holdings, a cached price per listed holding and the FX rate (SEC-018)
+    priorReads: 1 + reads + targets.length + 1,
+  });
   return {
     snapshotId: result.snapshotId,
     totals: result.totals,

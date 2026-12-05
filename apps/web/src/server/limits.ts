@@ -141,3 +141,84 @@ export function nextImportRowCounters(
 /** Writes an import of `rows` new rows and `newInstruments` new holdings will make. */
 export const importWrites = (rows: number, newInstruments: number) =>
   rows + 2 * newInstruments + 10;
+
+// ---------- reads (SEC-018) ----------
+
+/**
+ * Firestore document reads one user may cause per day (IST). Every ledger change, refresh and file
+ * preview re-reads the user's whole ledger, so without this one large portfolio could use the
+ * project's whole free daily quota (50,000 reads, shared by every user) and take the app down for
+ * everyone. The default is a fifth of that quota. Self-hosters can change it with
+ * KOSH_DAILY_READ_BUDGET.
+ */
+export const DEFAULT_DAILY_READ_BUDGET = 10_000;
+
+export function dailyReadBudget(env: Record<string, string | undefined> = process.env): number {
+  const raw = env.KOSH_DAILY_READ_BUDGET?.trim();
+  if (!raw || !/^\d+$/.test(raw)) return DEFAULT_DAILY_READ_BUDGET;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n > 0 ? n : DEFAULT_DAILY_READ_BUDGET;
+}
+
+export interface ReadCounters {
+  readDay: string;
+  readsToday: number;
+}
+
+const readsUsed = (meta: Partial<ReadCounters> | undefined, today: string) =>
+  meta?.readDay === today ? Number(meta.readsToday ?? 0) : 0;
+
+/**
+ * Throws 429 once today's reads have reached the budget. Called BEFORE the expensive reads, so a
+ * user over the budget costs one read (userMeta) per request. The work that crosses the budget
+ * still runs, so a day's total can pass the budget by at most one change.
+ */
+export function assertReadBudget(
+  meta: Partial<ReadCounters> | undefined,
+  today: string,
+  budget = dailyReadBudget(),
+) {
+  if (readsUsed(meta, today) >= budget) {
+    throw new HttpError(
+      429,
+      'READ_DAILY_LIMIT',
+      'Your account has reached today’s usage limit. Try again tomorrow.',
+      { retryAfter: 3600 },
+    );
+  }
+}
+
+/** The counters to store after work that read `reads` documents. */
+export function nextReadCounters(
+  meta: Partial<ReadCounters> | undefined,
+  today: string,
+  reads: number,
+): ReadCounters {
+  return { readDay: today, readsToday: readsUsed(meta, today) + reads };
+}
+
+/** Firestore bills a query at least one read, even when it returns no documents. */
+export const queryReads = (docs: number) => Math.max(1, docs);
+
+/**
+ * Documents a ledger change reads before it prices anything: the active transactions, instruments
+ * and manual prices (one query each), the book, the manual account, userMeta and, for an import,
+ * its document.
+ */
+export function ledgerReads(n: {
+  transactions: number;
+  instruments: number;
+  manualPrices: number;
+  importDoc?: boolean;
+}): number {
+  return (
+    queryReads(n.transactions) +
+    queryReads(n.instruments) +
+    queryReads(n.manualPrices) +
+    3 + // book, manual account, userMeta
+    (n.importDoc ? 1 : 0)
+  );
+}
+
+/** Documents read to price a book: one cached price per instrument, and the FX rate. */
+export const marketReads = (instruments: number) => instruments + 1;

@@ -7,9 +7,10 @@ import { FieldValue, type Timestamp } from 'firebase-admin/firestore';
 import { adminDb } from '@/lib/firebase/admin';
 import { HttpError } from './http';
 import { instrumentIdFor } from './instrument-id';
-import { applyLedgerChange, type ImportStatus } from './ledger';
-import { IMPORT_WRITE_BUDGET, importWrites } from './limits';
+import { applyLedgerChange, type ImportStatus, istToday } from './ledger';
+import { IMPORT_WRITE_BUDGET, importWrites, queryReads } from './limits';
 import { fxOnDate, providerContext } from './market';
+import { chargeReads } from './read-budget';
 import {
   applyMappings,
   type CurrentLot,
@@ -156,6 +157,13 @@ export async function previewStatement(
     userRef.collection('instruments').get(),
     userRef.collection('imports').where('accountId', '==', accountId).get(),
   ]);
+  // userMeta (checked by previewImport) and the ledger (SEC-018)
+  await chargeReads(
+    uid,
+    istToday(now),
+    1 + queryReads(activeSnap.size) + queryReads(instSnap.size) + queryReads(importsSnap.size),
+    db,
+  );
 
   // The statement currently in the ledger for this broker: the latest confirmed import.
   const confirmed = importsSnap.docs

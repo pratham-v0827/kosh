@@ -54,7 +54,9 @@ export function e2eConfig(live: boolean) {
       baseURL: BASE_URL,
       locale: 'en-IN',
       timezoneId: 'Asia/Kolkata',
-      trace: 'retain-on-failure',
+      // SEC-016: a trace records every typed value, passwords included, and CI uploads failure
+      // artifacts. Off by default; E2E_TRACE=1 turns it on for a local debugging run only.
+      trace: process.env.E2E_TRACE === '1' && !ci ? 'retain-on-failure' : 'off',
       video: 'on',
       reducedMotion: 'reduce',
     },
@@ -73,15 +75,22 @@ export function e2eConfig(live: boolean) {
             use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 } },
           },
           {
+            // M3.5 sign-up, sign-in, Google (emulator) and account settings.
+            name: 'accounts',
+            testMatch: /accounts\.spec\.ts/,
+            dependencies: ['walkthrough'],
+            use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 } },
+          },
+          {
             name: 'pages',
             testMatch: /pages\.spec\.ts/,
-            dependencies: ['walkthrough'],
+            dependencies: ['accounts'],
             use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 } },
           },
           {
             name: 'pages-mobile',
             testMatch: /pages\.spec\.ts/,
-            dependencies: ['walkthrough'],
+            dependencies: ['accounts'],
             use: { ...devices['Pixel 7'], viewport: { width: 360, height: 780 } },
           },
         ],

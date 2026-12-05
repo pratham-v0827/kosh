@@ -177,3 +177,38 @@ describe('BUG-006: no upper bound or decimal-place limit on amounts', () => {
     expect(PositiveDecimalString.safeParse('0.00012345').success).toBe(true); // satoshis
   });
 });
+
+// SEC-019: a holding name that a spreadsheet would run as a formula (CSV/formula injection,
+// CWE-1236) was stored as-is. Nothing exports names to a spreadsheet yet; refused at the source.
+describe('SEC-019: holding names cannot start like a spreadsheet formula', () => {
+  const name = (n: string) => InstrumentInput.safeParse({ name: n, assetClass: 'UNLISTED' });
+
+  it('refuses names starting with =, +, -, @ or a tab or carriage return', () => {
+    for (const n of [
+      '=HYPERLINK("http://example.invalid","x")',
+      '+cmd|calc',
+      '-2+3+cmd|calc',
+      '@SUM(1+1)',
+      '\t=1+1',
+      '\r=1+1',
+      '  =1+1',
+    ]) {
+      const r = name(n);
+      expect(r.success, JSON.stringify(n)).toBe(false);
+      if (!r.success) expect(r.error.issues[0]!.message).toMatch(/cannot start with/);
+    }
+  });
+
+  it('keeps ordinary names, including ones with these characters later on', () => {
+    for (const n of [
+      '3M India',
+      "Axis Children's Fund",
+      'L&T',
+      'Bajaj Auto - Direct',
+      'A+ Industries',
+      'Foo @ Bar',
+    ]) {
+      expect(name(n).success, n).toBe(true);
+    }
+  });
+});

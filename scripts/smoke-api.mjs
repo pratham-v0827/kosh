@@ -3,6 +3,8 @@
 // Usage: pnpm dev:all   (in another terminal)   then   pnpm smoke
 // Creates throwaway emulator users and checks the M1 ledger API, including isolation.
 
+import { randomBytes, randomInt } from 'node:crypto';
+
 const BASE = process.env.APP_BASE_URL ?? 'http://localhost:3000';
 const AUTH = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '127.0.0.1:9099';
 const FS = process.env.FIRESTORE_EMULATOR_HOST ?? '127.0.0.1:8080';
@@ -22,19 +24,54 @@ const check = (name, cond, extra = '') => {
   if (!cond) failures++;
 };
 
-async function emulatorUser() {
-  const email = `smoke-${Date.now()}-${Math.random().toString(36).slice(2, 7)}@example.test`;
-  const r = await fetch(
-    `http://${AUTH}/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-api-key`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password: 'emulator-only', returnSecureToken: true }),
-    },
-  );
-  const j = await r.json();
+const identity = (method, body, headers = {}) =>
+  fetch(`http://${AUTH}/identitytoolkit.googleapis.com/v1/${method}?key=demo-api-key`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(body),
+  }).then((r) => r.json());
+
+const CONSENT = {
+  version: '2026-11-15',
+  terms: true,
+  privacy: true,
+  adult: true,
+  emails: false,
+};
+
+/** A bare emulator account: signed in, email NOT verified, no Kosh profile. */
+async function bareEmulatorUser() {
+  const email = `smoke-${Date.now()}-${randomBytes(4).toString('hex')}@example.test`;
+  const password = 'emulator-only-password';
+  const j = await identity('accounts:signUp', { email, password, returnSecureToken: true });
   if (!j.idToken) throw new Error(`emulator sign-up failed: ${JSON.stringify(j)}`);
-  return { uid: j.localId, token: j.idToken };
+  return { uid: j.localId, token: j.idToken, email, password };
+}
+
+/** A token with the account's current claims (after verifying its email, for example). */
+async function freshToken(email, password) {
+  const j = await identity('accounts:signInWithPassword', {
+    email,
+    password,
+    returnSecureToken: true,
+  });
+  if (!j.idToken) throw new Error(`emulator sign-in failed: ${JSON.stringify(j)}`);
+  return j.idToken;
+}
+
+/** A member who may use the app (M3.5): email verified, profile and consent done. */
+async function emulatorUser() {
+  const u = await bareEmulatorUser();
+  await identity(
+    'projects/demo-kosh/accounts:update',
+    { localId: u.uid, emailVerified: true },
+    { Authorization: 'Bearer owner' },
+  );
+  const token = await freshToken(u.email, u.password);
+  await call(token, 'POST', '/api/v1/session');
+  const p = await call(token, 'POST', '/api/v1/profile', { consent: CONSENT });
+  if (p.status !== 201) throw new Error(`profile setup failed: ${JSON.stringify(p.body)}`);
+  return { uid: u.uid, token, email: u.email, password: u.password };
 }
 
 const call = async (token, method, path, body) => {
@@ -70,19 +107,32 @@ const bob = await emulatorUser();
 
 // --- auth ---
 check('no token → 401', (await call(null, 'POST', '/api/v1/session')).status === 401);
-const s1 = await call(alice.token, 'POST', '/api/v1/session');
+const zoe = await bareEmulatorUser();
+const s1 = await call(zoe.token, 'POST', '/api/v1/session');
 check(
-  'first session → 201 created',
-  s1.status === 201 && s1.body?.created === true,
+  'first session → 201 created, and says what is still needed',
+  s1.status === 201 &&
+    s1.body?.created === true &&
+    s1.body?.emailVerified === false &&
+    s1.body?.hasProfile === false,
   JSON.stringify(s1),
 );
-const s2 = await call(alice.token, 'POST', '/api/v1/session');
+const s2 = await call(zoe.token, 'POST', '/api/v1/session');
 check('second session → 200 not created', s2.status === 200 && s2.body?.created === false);
-await call(bob.token, 'POST', '/api/v1/session');
-const meta = await readDoc(`userMeta/${alice.uid}`);
+const meta = await readDoc(`userMeta/${zoe.uid}`);
 check(
   'userMeta has loginCount 2 and no email',
   str(field(meta, 'loginCount')) === '2' && !JSON.stringify(meta).includes('@example.test'),
+);
+check(
+  'signing in does not imply consent (M3.5): no consent records yet',
+  !JSON.stringify(await readDoc(`users/${zoe.uid}`)).includes('consents'),
+);
+const unverified = await call(zoe.token, 'POST', '/api/v1/refresh');
+check(
+  'unverified email → 403 EMAIL_NOT_VERIFIED on data routes',
+  unverified.status === 403 && unverified.body?.error?.code === 'EMAIL_NOT_VERIFIED',
+  JSON.stringify(unverified.body),
 );
 
 // --- add holding ---
@@ -1238,6 +1288,274 @@ check(
     /Quantity, Average buy price/.test(missingCols.body?.error?.message ?? ''),
   JSON.stringify(missingCols.body)?.slice(0, 300),
 );
+
+// =================== M3.5: accounts, usernames, sign-in, sessions ===================
+// Each run uses fresh names, and a made-up client IP per check, so rate limits from earlier
+// runs (the emulator keeps its data) never interfere. Off Vercel the server trusts this header.
+{
+  const tag = randomBytes(3).toString('hex').slice(0, 5);
+  const net = 1 + randomInt(250); // a different made-up block every run
+  const ipOf = (n) => `10.${net}.${randomInt(250)}.${n}`;
+  const callFrom = async (ip, token, method, path, body) => {
+    const r = await fetch(`${BASE}${path}`, {
+      method,
+      headers: {
+        'x-forwarded-for': ip,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    return { status: r.status, body: await r.json().catch(() => null) };
+  };
+  const PASSWORD = 'violet tram kettle orbit';
+  const signUpBody = (n, extra = {}) => ({
+    displayName: `Smoke Person ${n}`,
+    email: `m35-${tag}-${n}@example.test`,
+    username: `m35_${tag}_${n}`,
+    password: PASSWORD,
+    consent: CONSENT,
+    ...extra,
+  });
+
+  const weak = await callFrom(ipOf(1), null, 'POST', '/api/v1/auth/sign-up', {
+    ...signUpBody('weak'),
+    password: 'Sh0rt!pass',
+  });
+  check(
+    'sign-up: a password under 15 characters → 422, whatever its symbols',
+    weak.status === 422 && /15 characters/.test(JSON.stringify(weak.body)),
+    JSON.stringify(weak.body),
+  );
+  const xss = await callFrom(ipOf(1), null, 'POST', '/api/v1/auth/sign-up', {
+    ...signUpBody('xss'),
+    displayName: '<img src=x onerror=alert(1)>',
+  });
+  check('sign-up: markup in the name → 422', xss.status === 422, JSON.stringify(xss.body));
+  const noConsent = await callFrom(ipOf(1), null, 'POST', '/api/v1/auth/sign-up', {
+    ...signUpBody('nc'),
+    consent: { ...CONSENT, adult: false },
+  });
+  check('sign-up: without the 18+ confirmation → 422', noConsent.status === 422);
+
+  const su = await callFrom(ipOf(2), null, 'POST', '/api/v1/auth/sign-up', signUpBody('a'));
+  const suUid = su.body?.uid;
+  const suDoc = suUid ? await readDoc(`users/${suUid}`) : null;
+  const consentDocs = suUid
+    ? await fetch(
+        `http://${FS}/v1/projects/${PROJECT}/databases/(default)/documents/users/${suUid}/consents?pageSize=20`,
+        { headers: { Authorization: 'Bearer owner' } },
+      ).then((r) => r.json())
+    : null;
+  check(
+    'sign-up → 201: profile, username claimed, four consent records (emails opt-in false)',
+    su.status === 201 &&
+      str(field(suDoc, 'profile', 'username')) === `m35_${tag}_a` &&
+      field(suDoc, 'profile', 'adult')?.booleanValue === true &&
+      (await readDoc(`usernames/m35_${tag}_a`)) !== null &&
+      consentDocs?.documents?.length === 4 &&
+      consentDocs.documents.some(
+        (d) => d.fields.type.stringValue === 'emails' && d.fields.accepted.booleanValue === false,
+      ),
+    JSON.stringify({ su: su.body, n: consentDocs?.documents?.length }),
+  );
+  const dupName = await callFrom(ipOf(2), null, 'POST', '/api/v1/auth/sign-up', {
+    ...signUpBody('b'),
+    username: `M35_${tag}_A`, // same name, other case
+  });
+  check(
+    'sign-up: a taken username (any case) → 409 USERNAME_TAKEN with free suggestions',
+    dupName.status === 409 &&
+      dupName.body?.error?.code === 'USERNAME_TAKEN' &&
+      dupName.body?.error?.details?.suggestions?.length > 0,
+    JSON.stringify(dupName.body),
+  );
+  const dupEmail = await callFrom(ipOf(2), null, 'POST', '/api/v1/auth/sign-up', {
+    ...signUpBody('c'),
+    email: `m35-${tag}-a@example.test`,
+  });
+  check(
+    'sign-up: an email in use → 409 EMAIL_IN_USE, and no stray account is left',
+    dupEmail.status === 409 && dupEmail.body?.error?.code === 'EMAIL_IN_USE',
+    JSON.stringify(dupEmail.body),
+  );
+
+  const nameRace = await Promise.all(
+    [3, 4].map((i) =>
+      callFrom(ipOf(i), null, 'POST', '/api/v1/auth/sign-up', {
+        ...signUpBody(`race${i}`),
+        username: `m35_${tag}_race`,
+      }),
+    ),
+  );
+  const raceStatuses = nameRace.map((r) => r.status).sort();
+  check(
+    'two sign-ups claiming one username at once → one 201, one 409',
+    raceStatuses[0] === 201 && raceStatuses[1] === 409,
+    JSON.stringify(nameRace.map((r) => [r.status, r.body?.error?.code])),
+  );
+
+  const avail = async (name, ip = ipOf(5)) =>
+    (await callFrom(ip, null, 'GET', `/api/v1/usernames/${encodeURIComponent(name)}`)).body;
+  const taken = await avail(`m35_${tag}_a`);
+  const free = await avail(`m35_${tag}_free`);
+  const reserved = await avail('Adm1n');
+  check(
+    'availability: taken (with suggestions, no owner), free, reserved',
+    taken?.available === false &&
+      taken.suggestions?.length > 0 &&
+      !JSON.stringify(taken).includes(suUid ?? 'x') &&
+      free?.available === true &&
+      reserved?.available === false &&
+      /reserved/.test(reserved.reason ?? ''),
+    JSON.stringify({ taken, free, reserved }),
+  );
+
+  // Username sign-in: right password, wrong password, unknown name.
+  const signIn = (username, password, ip = ipOf(6)) =>
+    callFrom(ip, null, 'POST', '/api/v1/auth/sign-in', { username, password });
+  const t0 = Date.now();
+  const good = await signIn(`M35_${tag}_A`, PASSWORD);
+  const custom = good.body?.token
+    ? await identity('accounts:signInWithCustomToken', {
+        token: good.body.token,
+        returnSecureToken: true,
+      })
+    : null;
+  // The custom-token reply has no user id: read it from the ID token's payload.
+  const tokenUid = custom?.idToken
+    ? JSON.parse(Buffer.from(custom.idToken.split('.')[1], 'base64url').toString()).user_id
+    : null;
+  check(
+    'username sign-in (any case) → a one-time token that signs in as that user',
+    good.status === 200 && tokenUid === suUid,
+    JSON.stringify({ status: good.status, err: good.body?.error, custom: custom?.error }),
+  );
+  const t1 = Date.now();
+  const wrong = await signIn(`m35_${tag}_a`, 'not the password at all');
+  const t2 = Date.now();
+  const unknown = await signIn(`m35_${tag}_nobody`, PASSWORD);
+  const t3 = Date.now();
+  check(
+    'wrong password and unknown username → the same 401, at least 400 ms each, no email',
+    wrong.status === 401 &&
+      unknown.status === 401 &&
+      JSON.stringify(wrong.body) === JSON.stringify(unknown.body) &&
+      wrong.body?.error?.code === 'INVALID_CREDENTIALS' &&
+      t2 - t1 >= 390 &&
+      t3 - t2 >= 390 &&
+      !JSON.stringify(wrong.body).includes('@'),
+    JSON.stringify({ wrong: wrong.body, unknown: unknown.body, ms: [t1 - t0, t2 - t1, t3 - t2] }),
+  );
+  let lastTry;
+  for (let i = 0; i < 11; i++) {
+    lastTry = await signIn(`m35_${tag}_a`, `guess number ${i}`, ipOf(20 + i));
+  }
+  check(
+    'brute force on one username from many IPs → 429 after 10 tries, with retryAfter',
+    lastTry.status === 429 && lastTry.body?.error?.details?.retryAfter > 0,
+    JSON.stringify(lastTry.body),
+  );
+
+  // An unverified member is kept out of data until verified.
+  const unverifiedToken = await freshToken(`m35-${tag}-a@example.test`, PASSWORD);
+  check(
+    'new email sign-up, not yet verified → 403 EMAIL_NOT_VERIFIED',
+    (await call(unverifiedToken, 'POST', '/api/v1/refresh')).body?.error?.code ===
+      'EMAIL_NOT_VERIFIED',
+  );
+
+  // A Google-style account (verified email, no profile) completes its profile.
+  const g = await bareEmulatorUser();
+  await identity(
+    'projects/demo-kosh/accounts:update',
+    { localId: g.uid, emailVerified: true, displayName: 'Vikram Joshi' },
+    { Authorization: 'Bearer owner' },
+  );
+  const gToken = await freshToken(g.email, g.password);
+  check(
+    'verified, but no profile yet → 403 PROFILE_REQUIRED',
+    (await call(gToken, 'POST', '/api/v1/refresh')).body?.error?.code === 'PROFILE_REQUIRED',
+  );
+  const gp = await call(gToken, 'POST', '/api/v1/profile', { consent: CONSENT });
+  check(
+    'profile completion without a username → one generated from the name',
+    gp.status === 201 && /^vikram\.joshi[0-9]*$/.test(gp.body?.username ?? ''),
+    JSON.stringify(gp.body),
+  );
+  check(
+    'completing the profile twice → 409',
+    (await call(gToken, 'POST', '/api/v1/profile', { consent: CONSENT })).status === 409,
+  );
+
+  // Rename: the old name is held for 30 days, so nobody can take it straight away.
+  const oldName = gp.body?.username;
+  const renamed = await call(gToken, 'PATCH', '/api/v1/profile', {
+    username: `m35_${tag}_vik`,
+    avatar: 'm07',
+  });
+  check(
+    'rename → the old username is held (not available to others)',
+    renamed.status === 200 && (await avail(oldName ?? 'x', ipOf(7)))?.available === false,
+    JSON.stringify(renamed.body),
+  );
+  check(
+    'an unknown avatar id → 422',
+    (await call(gToken, 'PATCH', '/api/v1/profile', { avatar: '../x' })).status === 422,
+  );
+
+  // Forgot password: same answer for a real and an unknown identifier; the real one gets an email.
+  const resetReal = await callFrom(ipOf(8), null, 'POST', '/api/v1/auth/password-reset', {
+    identifier: `m35_${tag}_a`,
+  });
+  const resetNone = await callFrom(ipOf(8), null, 'POST', '/api/v1/auth/password-reset', {
+    identifier: `m35_${tag}_nobody`,
+  });
+  const codes = await fetch(`http://${AUTH}/emulator/v1/projects/${PROJECT}/oobCodes`).then((r) =>
+    r.json(),
+  );
+  check(
+    'password reset by username: identical replies; only the real account gets an email',
+    resetReal.status === 200 &&
+      JSON.stringify(resetReal.body) === JSON.stringify(resetNone.body) &&
+      codes.oobCodes?.some(
+        (c) => c.email === `m35-${tag}-a@example.test` && c.requestType === 'PASSWORD_RESET',
+      ),
+    JSON.stringify({ resetReal: resetReal.body, resetNone: resetNone.body }),
+  );
+
+  // Set a password on the Google-style account; other sessions end, this one continues.
+  const setPw = await call(gToken, 'PUT', '/api/v1/auth/password', {
+    password: 'quiet river lantern seventeen',
+  });
+  const afterSet = setPw.body?.token
+    ? await identity('accounts:signInWithCustomToken', {
+        token: setPw.body.token,
+        returnSecureToken: true,
+      })
+    : null;
+  check(
+    'set password → old tokens stop working, the returned token keeps this device signed in',
+    setPw.status === 200 &&
+      (await call(gToken, 'POST', '/api/v1/refresh')).status === 401 &&
+      typeof afterSet?.idToken === 'string' &&
+      (await call(afterSet.idToken, 'POST', '/api/v1/session')).status === 200,
+    JSON.stringify(setPw.body),
+  );
+  check(
+    'the new password works for username sign-in',
+    (await signIn(`m35_${tag}_vik`, 'quiet river lantern seventeen', ipOf(9))).status === 200,
+  );
+
+  // Sign out of all devices.
+  const outAll = await call(afterSet?.idToken, 'DELETE', '/api/v1/auth/sessions');
+  check(
+    'sign out of all devices → existing tokens refused (401)',
+    outAll.status === 200 &&
+      (await call(afterSet?.idToken, 'POST', '/api/v1/session')).status === 401,
+    JSON.stringify(outAll.body),
+  );
+}
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll API smoke checks passed');
 process.exit(failures ? 1 : 0);
