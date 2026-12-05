@@ -70,7 +70,7 @@ describe('usernames', () => {
     expect(usernameFromName('Ramesh Sugham')).toBe('ramesh.sugham');
     expect(usernameFromName('  Ṝāmesh  S. Sugham-Iyer ')).toBe('ramesh.s.sugham');
     expect(usernameFromName('李')).toMatch(/^user[0-9]{4}$/); // nothing usable: a neutral handle
-    const s = suggestUsernames('ramesh.sugham', () => 0.5);
+    const s = suggestUsernames('ramesh.sugham', (min, max) => min + Math.floor((max - min) / 2));
     expect(s).toHaveLength(3);
     for (const n of s) expect(usernameProblem(n)).toBeNull();
     expect(new Set(s).size).toBe(3);

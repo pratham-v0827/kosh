@@ -56,7 +56,7 @@ function Onboarding() {
 
   const photoUrl = user.photoURL?.startsWith('https://') ? user.photoURL : null;
   const name = displayName ?? user.displayName ?? user.email?.split('@')[0] ?? '';
-  const handle = username ?? usernameFromName(name, () => 0);
+  const handle = username ?? usernameFromName(name, (min) => min);
   const chosenAvatar = avatar ?? (photoUrl ? 'google' : 'w01');
 
   async function finish(e: FormEvent) {

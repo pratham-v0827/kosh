@@ -136,15 +136,33 @@ export const UsernameSchema = z
     if (p) ctx.addIssue({ code: 'custom', message: USERNAME_MESSAGES[p] });
   });
 
-/** A username from a display name: up to three name parts joined by dots, ASCII only. */
-/** A uniform number in [0, 1) from the platform CSPRNG (browsers and Node). */
-export const secureRandom = (): number =>
-  (
-    globalThis as unknown as { crypto: { getRandomValues(a: Uint32Array): Uint32Array } }
-  ).crypto.getRandomValues(new Uint32Array(1))[0]! /
-  2 ** 32;
+type Crypto = { getRandomValues(a: Uint32Array): Uint32Array };
+const SPAN = 2 ** 32;
 
-export function usernameFromName(name: string, random: () => number = secureRandom): string {
+/**
+ * A uniform whole number in [min, max) from the platform CSPRNG (browsers and Node). Values from
+ * the top of the 32-bit range that would make some results more likely are drawn again
+ * (rejection sampling), so there is no bias (CodeQL js/biased-cryptographic-random).
+ */
+export function secureRandomInt(min: number, max: number): number {
+  const range = max - min;
+  if (!Number.isSafeInteger(range) || range <= 0 || range > SPAN) {
+    throw new RangeError('secureRandomInt needs 0 < max - min <= 2^32');
+  }
+  const limit = SPAN - (SPAN % range);
+  const buf = new Uint32Array(1);
+  const crypto = (globalThis as unknown as { crypto: Crypto }).crypto;
+  for (;;) {
+    const v = crypto.getRandomValues(buf)[0]!;
+    if (v < limit) return min + (v % range);
+  }
+}
+
+/** A username from a display name: up to three name parts joined by dots, ASCII only. */
+export function usernameFromName(
+  name: string,
+  randomInt: (min: number, max: number) => number = secureRandomInt,
+): string {
   const parts = name
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '')
@@ -159,16 +177,19 @@ export function usernameFromName(name: string, random: () => number = secureRand
   }
   out = out.replace(/^[^a-z]+/, '');
   if (!out || usernameProblem(out) === 'LENGTH' || usernameProblem(out) === 'START') {
-    return `user${String(1000 + Math.floor(random() * 9000))}`;
+    return `user${randomInt(1000, 10_000)}`;
   }
-  if (usernameProblem(out) !== null) return `user${String(1000 + Math.floor(random() * 9000))}`;
+  if (usernameProblem(out) !== null) return `user${randomInt(1000, 10_000)}`;
   return out;
 }
 
 /** Three valid alternatives to a taken name ("Taken — try ramesh_s24"). */
-export function suggestUsernames(base: string, random: () => number = secureRandom): string[] {
+export function suggestUsernames(
+  base: string,
+  randomInt: (min: number, max: number) => number = secureRandomInt,
+): string[] {
   const b = base.slice(0, USERNAME_MAX - 4).replace(/[._]+$/, '');
-  const d = 10 + Math.floor(random() * 80);
+  const d = randomInt(10, 90);
   return [`${b}${d}`, `${b}_${d + 1}`, `${b}${d + 2}`].filter((n) => usernameProblem(n) === null);
 }
 

@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { secureRandom, suggestUsernames, usernameFromName } from '@kosh/contracts';
+import { secureRandomInt, suggestUsernames, usernameFromName } from '@kosh/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
@@ -11,14 +11,27 @@ const root = fileURLToPath(new URL('../../..', import.meta.url));
 describe('secure randomness', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('secureRandom is in [0, 1) and comes from crypto.getRandomValues', () => {
+  it('secureRandomInt stays in [min, max) and comes from crypto.getRandomValues', () => {
     const spy = vi.spyOn(globalThis.crypto, 'getRandomValues');
     for (let i = 0; i < 1000; i++) {
-      const r = secureRandom();
-      expect(r).toBeGreaterThanOrEqual(0);
-      expect(r).toBeLessThan(1);
+      const r = secureRandomInt(1000, 10_000);
+      expect(Number.isInteger(r) && r >= 1000 && r < 10_000).toBe(true);
     }
     expect(spy).toHaveBeenCalled();
+  });
+
+  // CodeQL js/biased-cryptographic-random (PR #28): scaling a 32-bit value to a range skews it.
+  it('redraws values from the uneven top of the 32-bit range instead of skewing the result', () => {
+    const draws = [0xffffffff, 5];
+    const fake = (a: Uint32Array) => {
+      a[0] = draws.shift()!;
+      return a;
+    };
+    vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation(
+      fake as unknown as typeof globalThis.crypto.getRandomValues,
+    );
+    expect(secureRandomInt(0, 9000)).toBe(5);
+    expect(draws).toEqual([]);
   });
 
   it('generated usernames do not use Math.random', () => {

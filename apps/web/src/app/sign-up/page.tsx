@@ -61,7 +61,7 @@ function SignUpForm() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<'create' | 'google' | null>(null);
 
-  const suggested = usernameTouched ? username : usernameFromName(displayName, () => 0);
+  const suggested = usernameTouched ? username : usernameFromName(displayName, (min) => min);
   const effectiveUsername = usernameTouched ? username : displayName ? suggested : '';
 
   function checkDetails(e: FormEvent) {

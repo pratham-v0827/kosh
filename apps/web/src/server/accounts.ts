@@ -5,7 +5,7 @@ import {
   type ConsentInput,
   DEFAULT_SETTINGS,
   PASSWORD_MESSAGES,
-  secureRandom,
+  secureRandomInt,
   type ProfileUpdateInput,
   type SignUpInput,
   suggestUsernames,
@@ -101,7 +101,7 @@ async function generateUsername(base: string): Promise<string> {
   );
   for (const c of candidates) if (await usernameFree(null, c, null)) return c;
   for (let i = 0; i < 20; i++) {
-    const c = `${b}${1000 + Math.floor(secureRandom() * 9000)}`;
+    const c = `${b}${secureRandomInt(1000, 10_000)}`;
     if (usernameProblem(c) === null && (await usernameFree(null, c, null))) return c;
   }
   throw new HttpError(503, 'TRY_AGAIN', 'Could not pick a username. Please try again');
