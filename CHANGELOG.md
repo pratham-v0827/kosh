@@ -5,6 +5,20 @@ Parsers are versioned independently (e.g. `zerodha.tradebook@1.0.0`).
 
 ## [Unreleased]
 
+### Fixed
+
+- BUG-031: on Vercel every API route answered an empty HTTP 500. `firebase-admin/auth` failed to
+  load (`ERR_REQUIRE_ESM`): `jwks-rsa` requires `jose` 6, which is ESM-only, and Vercel's
+  functions cannot `require()` an ES module. `jwks-rsa` now gets `jose` 5, which ships CommonJS
+  (pnpm override). `apps/web` also pins Node 24.x, the version Kosh is tested on
+  (`apps/web/test/runtime-node.test.ts`).
+
+### Security
+
+- SEC-017: dependency advisories published after v0.3.0 fixed with pnpm overrides:
+  `websocket-driver` 0.8.3 and `cross-spawn` 7.1.2 (via Firebase), `tar` 8.1.2 and `ws` 8.23.1
+  (dev only, via `firebase-tools`).
+
 ## [0.3.0] - 2026-11-15
 
 M3: broker statements, a richer dashboard, and an end-to-end test suite.

@@ -18,3 +18,19 @@ allowBuilds:
 overrides:
   # GHSA for grpc-js < 1.13.6 (client firebase SDK's Node build pins 1.9.x)
   '@grpc/grpc-js@<1.13.6': ^1.14.7
+  # SEC-017: high/critical advisories published after v0.3.0. websocket-driver comes from the
+  # Firebase client SDK's Node-only Realtime Database transport (Kosh uses Firestore);
+  # cross-spawn from firebase-admin's build tooling path (google-gax > rimraf > glob).
+  'websocket-driver@<0.8.3': ^0.8.3
+  'cross-spawn@<7.1.1': ^7.1.2
+  # Dev only, via firebase-tools (emulators, rules deploy). It uses tar only for tar.create in App
+  # Hosting deploys (unused by Kosh); the fixes for the extraction advisories exist only in tar 8,
+  # which keeps a CommonJS build. Tested in apps/web/test/dev-tooling-deps.test.ts.
+  'tar@<8.0.2': 8.1.2 # exact: newer 8.x releases are still inside pnpm's minimum release age
+  'ws@>=8.0.0 <8.23.0': ^8.23.1
+  # BUG-031 (runtime compatibility, not security): jwks-rsa (via firebase-admin/auth) require()s
+  # jose, and jose 6 is ESM-only. Vercel's functions cannot require() an ES module, so every API
+  # route failed to load. jose 5 ships CommonJS and has the four functions jwks-rsa calls
+  # (importJWK, exportSPKI, decodeJwt, decodeProtectedHeader). Tested in
+  # apps/web/test/runtime-node.test.ts. Remove once jwks-rsa or Vercel no longer needs it.
+  'jwks-rsa>jose': ^5.10.0
