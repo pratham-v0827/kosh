@@ -16,7 +16,7 @@
     "lint": "turbo run lint && eslint scripts",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
-    "test:rules": "firebase emulators:exec --only firestore --project demo-kosh \"pnpm --filter @kosh/firebase test:emulator\"",
+    "test:rules": "firebase emulators:exec --only firestore --project demo-kosh \"pnpm --filter @kosh/firebase test:emulator && pnpm --filter @kosh/web test:emulator\"",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "smoke": "node scripts/smoke-api.mjs",

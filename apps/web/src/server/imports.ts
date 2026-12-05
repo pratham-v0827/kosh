@@ -20,12 +20,16 @@ import {
 } from './import-plan';
 import { applyLedgerChange, type ImportStatus, istToday } from './ledger';
 import {
+  assertReadBudget,
   IMPORT_WRITE_BUDGET,
   type ImportPreviewCounters,
   importWrites,
   nextImportPreviewCounters,
+  queryReads,
+  type ReadCounters,
 } from './limits';
 import { fxOnDate } from './market';
+import { chargeReads } from './read-budget';
 import {
   type AlreadyImported,
   confirmStatement,
@@ -94,9 +98,11 @@ export async function previewImport(
   const now = new Date();
   const today = istToday(now);
 
-  // Per-user daily limit, counted before any parsing work.
+  // Per-user daily limits, checked before any parsing work or ledger reads.
   await db.runTransaction(async (tx) => {
-    const meta = (await tx.get(metaRef)).data() as Partial<ImportPreviewCounters> | undefined;
+    const meta = (await tx.get(metaRef)).data() as
+      Partial<ImportPreviewCounters & ReadCounters> | undefined;
+    assertReadBudget(meta, today); // SEC-018
     tx.set(metaRef, nextImportPreviewCounters(meta, today), { merge: true });
   });
 
@@ -120,6 +126,8 @@ export async function previewImport(
     userRef.collection('transactions').where('status', '==', 'active').get(),
     userRef.collection('instruments').select().get(),
   ]);
+  // userMeta (the limits above) and the ledger (SEC-018)
+  await chargeReads(uid, today, 1 + queryReads(activeSnap.size) + queryReads(instSnap.size), db);
   const existingFingerprints = new Set<string>();
   const existingLedger: LedgerTxn[] = [];
   for (const d of activeSnap.docs) {
