@@ -1,5 +1,6 @@
 // GitHub Actions workflows: least privilege, actions pinned to commits, and the Firestore rules
 // deploy (M3.5 Phase 5) gated on the rules tests, with its key never printed or left on disk.
+import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -39,6 +40,48 @@ describe('workflows', () => {
     expect(w.indexOf('pnpm test:rules')).toBeGreaterThan(0);
     expect(w.indexOf('pnpm test:rules')).toBeLessThan(w.indexOf('firebase deploy'));
     expect(w).toMatch(/--only firestore:rules,firestore:indexes/);
+  });
+
+  // CodeQL alert 5 (PR #28): js/insufficient-password-hash matched the breached-password check,
+  // which must send the SHA-1 prefix the Have I Been Pwned range API requires. Kosh never stores
+  // or verifies password hashes (Firebase Authentication does), so the rule is off, and these
+  // tests keep that exclusion from hiding anything else.
+  it('CodeQL skips only the password-hash rule, through a reviewed config file', () => {
+    const w = workflows.find((x) => x.name === 'codeql.yml')!.text;
+    expect(w).toMatch(/config-file: \.\/\.github\/codeql\/codeql-config\.yml/);
+    expect(w).toMatch(/queries: security-extended/);
+    const config = readFileSync(
+      fileURLToPath(new URL('../../../.github/codeql/codeql-config.yml', import.meta.url)),
+      'utf8',
+    );
+    expect([...config.matchAll(/^\s+id: (\S+)$/gm)].map((m) => m[1])).toEqual([
+      'js/insufficient-password-hash',
+    ]);
+    expect(config).not.toMatch(/paths-ignore|paths:/);
+  });
+
+  it('the breached-password check is the only code that hashes a password', () => {
+    const root = fileURLToPath(new URL('../../../', import.meta.url));
+    const files = execFileSync(
+      'git',
+      [
+        'ls-files',
+        '--',
+        ':(glob)apps/*/src/**',
+        ':(glob)packages/*/src/**',
+        'scripts',
+        'apps/web/scripts',
+      ],
+      { cwd: root, encoding: 'utf8' },
+    )
+      .split('\n')
+      .filter((f) => /\.(m?[jt]sx?)$/.test(f));
+    const hashing = files.filter((f) => {
+      const text = readFileSync(root + f, 'utf8');
+      return /createHash\(|subtle\.digest\(/.test(text) && /password/i.test(text);
+    });
+    // The check itself, and the mock range service the emulator tests use (same protocol).
+    expect(hashing).toEqual(['apps/web/src/server/breached.ts', 'packages/prices/src/mock.ts']);
   });
 
   it('the deploy key is never echoed and is removed when the step ends', () => {
