@@ -3,6 +3,8 @@
 // Usage: pnpm dev:all   (in another terminal)   then   pnpm smoke
 // Creates throwaway emulator users and checks the M1 ledger API, including isolation.
 
+import { randomBytes, randomInt } from 'node:crypto';
+
 const BASE = process.env.APP_BASE_URL ?? 'http://localhost:3000';
 const AUTH = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? '127.0.0.1:9099';
 const FS = process.env.FIRESTORE_EMULATOR_HOST ?? '127.0.0.1:8080';
@@ -39,7 +41,7 @@ const CONSENT = {
 
 /** A bare emulator account: signed in, email NOT verified, no Kosh profile. */
 async function bareEmulatorUser() {
-  const email = `smoke-${Date.now()}-${Math.random().toString(36).slice(2, 7)}@example.test`;
+  const email = `smoke-${Date.now()}-${randomBytes(4).toString('hex')}@example.test`;
   const password = 'emulator-only-password';
   const j = await identity('accounts:signUp', { email, password, returnSecureToken: true });
   if (!j.idToken) throw new Error(`emulator sign-up failed: ${JSON.stringify(j)}`);
@@ -1291,9 +1293,9 @@ check(
 // Each run uses fresh names, and a made-up client IP per check, so rate limits from earlier
 // runs (the emulator keeps its data) never interfere. Off Vercel the server trusts this header.
 {
-  const tag = Math.random().toString(36).slice(2, 7);
-  const net = 1 + Math.floor(Math.random() * 250); // a different made-up block every run
-  const ipOf = (n) => `10.${net}.${Math.floor(Math.random() * 250)}.${n}`;
+  const tag = randomBytes(3).toString('hex').slice(0, 5);
+  const net = 1 + randomInt(250); // a different made-up block every run
+  const ipOf = (n) => `10.${net}.${randomInt(250)}.${n}`;
   const callFrom = async (ip, token, method, path, body) => {
     const r = await fetch(`${BASE}${path}`, {
       method,

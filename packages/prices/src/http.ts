@@ -88,7 +88,7 @@ export async function getText(
     }
     const retryable = !res || res.status === 429 || res.status >= 500;
     if (!retryable || attempt >= retries || ctx.signal?.aborted) throw failure;
-    await sleep(500 * 2 ** attempt + Math.floor(Math.random() * 250));
+    await sleep(500 * 2 ** attempt + Math.floor(Math.random() * 250)); // backoff jitter only
   }
 }
 

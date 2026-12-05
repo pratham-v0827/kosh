@@ -137,7 +137,14 @@ export const UsernameSchema = z
   });
 
 /** A username from a display name: up to three name parts joined by dots, ASCII only. */
-export function usernameFromName(name: string, random: () => number = Math.random): string {
+/** A uniform number in [0, 1) from the platform CSPRNG (browsers and Node). */
+export const secureRandom = (): number =>
+  (
+    globalThis as unknown as { crypto: { getRandomValues(a: Uint32Array): Uint32Array } }
+  ).crypto.getRandomValues(new Uint32Array(1))[0]! /
+  2 ** 32;
+
+export function usernameFromName(name: string, random: () => number = secureRandom): string {
   const parts = name
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '')
@@ -159,7 +166,7 @@ export function usernameFromName(name: string, random: () => number = Math.rando
 }
 
 /** Three valid alternatives to a taken name ("Taken — try ramesh_s24"). */
-export function suggestUsernames(base: string, random: () => number = Math.random): string[] {
+export function suggestUsernames(base: string, random: () => number = secureRandom): string[] {
   const b = base.slice(0, USERNAME_MAX - 4).replace(/[._]+$/, '');
   const d = 10 + Math.floor(random() * 80);
   return [`${b}${d}`, `${b}_${d + 1}`, `${b}${d + 2}`].filter((n) => usernameProblem(n) === null);
